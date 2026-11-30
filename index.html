@@ -280,6 +280,8 @@
   #voltar-selecao.confirmar { background: #fbbf24; border-color: #fde68a; color: #1a1300; }
   #voltar-selecao.confirmar .ti { color: inherit; }
   #voltar-selecao:disabled { opacity: 0.45; cursor: default; }
+  #sair-corrida.confirmar { background: #fbbf24; border-color: #fde68a; color: #1a1300; }
+  #sair-corrida.confirmar .ti { color: inherit; }
 
   /* ---------- Seleção de pistas (antes do lobby; sem nada atrás) ----------
      Um cartão por pista de pistas.js, com o desenho dela e o nome */
@@ -544,6 +546,7 @@
   #ed-situacao { font-weight: 600; cursor: pointer; white-space: nowrap; }
   #ed-situacao.ok { color: var(--ok); }
   #ed-situacao.erro { color: var(--perigo); }
+  #ed-situacao.aviso { color: var(--atencao); }
   #ed-nao-salvo { color: var(--atencao); font-size: 12.5px; white-space: nowrap; }
   /* Pista da comunidade no editor: nome e autor com cadeado (nunca mudam);
      os blocos ficam travados até "Destravar para ajustar" */
@@ -583,7 +586,25 @@
   .ed-origem { color: var(--apagado); font-size: 12.5px; margin: 0 0 10px; }
   .ed-parametro { display: flex; flex-direction: column; gap: 4px; margin: 12px 0; }
   .ed-parametro-cabeca { display: flex; justify-content: space-between; gap: 8px; }
-  .ed-parametro-nome { font-weight: 600; }
+  .ed-parametro-nome { font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+  .ed-parametro-nome .ti { font-size: 19px; color: var(--marca-clara); }
+  .ed-parametro-texto { font-weight: 600; }
+  /* aviso fixo do Ímã desligado (pedido do usuário, 30/11: igual ao do 3D) */
+  #ed-aviso-ima { position: fixed; top: calc(var(--ed-abaixo-da-barra, 56px) + 10px); left: 50%; transform: translateX(-50%); z-index: 3;
+                  display: flex; align-items: center; gap: 8px; padding: 9px 18px; border-radius: 10px; background: #3b2f08; border: 2px solid #fcd34d;
+                  color: #fde68a; font-size: 17px; font-weight: 800; letter-spacing: .5px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); pointer-events: none; }
+  #ed-aviso-ima[hidden] { display: none; }
+  #ed-aviso-ima .ti { font-size: 20px; }
+  #ed-construcao #ed-aviso-ima:not([hidden]) ~ #ed-recados { top: calc(var(--ed-abaixo-da-barra, 56px) + 66px); }   /* (os recados descem)*/
+  /* a engrenagem do editor (à esquerda, em cima da biblioteca) */
+  #ed-gaveta { position: fixed; left: 10px; bottom: 172px; z-index: 3; display: flex; flex-direction: column-reverse; align-items: flex-start; gap: 8px; }
+  #ed-botao-gaveta { width: 42px; height: 42px; border-radius: 11px; font-size: 21px; justify-content: center; }
+  #ed-atalhos { padding: 8px 10px; max-height: calc(100vh - 260px); overflow-y: auto; }
+  .ed-atalhos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
+  .ed-atalhos li { display: flex; justify-content: space-between; gap: 14px; }
+  .ed-atalhos li > span:first-child { color: var(--texto); font-weight: 600; }
+  .ed-atalhos li > span:last-child { color: var(--apagado); text-align: right; }
+  .ed-atalhos kbd { font-size: 11px; }
   .ed-parametro-valor { color: var(--marca-clara); font-variant-numeric: tabular-nums; }
   .ed-parametro input[type=range] { width: 100%; accent-color: #8b5cf6; }
   .ed-acoes { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
@@ -594,7 +615,8 @@
   .ed-conexoes .erro, .ed-problemas .erro { color: var(--perigo); }
   .ed-problemas .aviso, .ed-conexoes .aviso { color: var(--atencao); }
   .ed-conexoes .livre { color: #c9cede; }
-  .ed-problemas .clicavel { cursor: pointer; }
+  .ed-problemas .clicavel { cursor: pointer; display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+  .ed-ir-ate { flex: none; padding: 3px 7px; font-size: 15px; }
   .ed-problemas .clicavel:hover { outline: 1px solid var(--borda); }
   .ed-ajuda li { color: #c9cede; line-height: 1.4; padding-left: 12px; position: relative; }
   .ed-ajuda li::before { content: "•"; position: absolute; left: 0; color: var(--marca); }
@@ -602,6 +624,9 @@
                     display: flex; align-items: center; gap: 10px; padding: 7px 10px; z-index: 2; white-space: nowrap; }
   .ed-chave { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
   .ed-chave input { accent-color: #8b5cf6; }
+  /* (Ímã e Sentido da Pista um pouco maiores: pedido do usuário, 30/11) */
+  #ed-ferramentas .ed-chave { font-size: 15px; font-weight: 600; gap: 7px; }
+  #ed-ferramentas .ed-chave input { width: 18px; height: 18px; }
   #ed-espaco { font: inherit; color: var(--texto); background: var(--linha-fundo); border: 1px solid #333a4b; border-radius: 6px; padding: 4px 6px; }
   .ed-sep { width: 1px; align-self: stretch; background: var(--borda); }
   #ed-recados { position: fixed; top: 74px; left: calc(256px + (100vw - 256px - 310px) / 2); transform: translateX(-50%); z-index: 4;
@@ -626,7 +651,8 @@
   .ed-aba.aberta { color: var(--texto); background: rgba(167, 139, 250, 0.22); border-color: var(--marca); }
   .ed-pecas-h { display: flex; gap: 8px; overflow-x: auto; overflow-y: hidden; flex: 1; align-items: stretch; }
   .ed-pecas-h .ed-peca-h[hidden] { display: none; }
-  #ed-construcao #ed-painel { bottom: 172px; }
+  /* (o painel termina no último controle, não vai até embaixo: pedido do usuário, 30/11) */
+  #ed-construcao #ed-painel { bottom: auto; max-height: calc(100vh - 66px - 172px); }
   #ed-construcao #ed-painel[hidden] { display: none; }
   #ed-lista-situacao { position: fixed; top: 66px; left: 50%; transform: translateX(-50%); z-index: 6; max-width: 560px; max-height: 50vh; overflow-y: auto; padding: 10px; }
   .ed-peca-h { flex: none; width: 104px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px; border-radius: 9px;
@@ -636,6 +662,60 @@
   .ed-peca-h-nome { font-size: 12.5px; font-weight: 700; text-align: center; line-height: 1.15; }
   #ed-construcao #ed-ferramentas { bottom: 172px; left: 50%; }
   #ed-construcao #ed-recados { left: 50%; top: 110px; }
+  /* TOQUE E CELULAR (30/11, pedido do usuário: "muita gente vai criar pelo
+     celular"). A tela de construção não rola nem dá zoom do navegador (o
+     editor faz: pinça = zoom, dois dedos = câmera). As peças da biblioteca
+     rolam de lado com o dedo; toque = entra encaixada; arrastar para cima =
+     leva para a pista. */
+  #ed-construcao canvas#ed-tela { touch-action: none; }
+  .ed-so-toque { display: none; }
+  @media (hover: none), (max-width: 760px) {
+    .ed-so-toque { display: inline-flex; gap: 6px; }
+    .ed-so-toque button { padding: 6px 10px; font-size: 16px; }
+    .ed-peca-h { touch-action: pan-x; }
+  }
+  @media (max-width: 760px) {
+    #ed-barra { top: 6px; left: 6px; right: 6px; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 6px 8px; }
+    #ed-barra .ed-espaco { display: none; }
+    #ed-barra #ed-nao-salvo { display: none; }   /* (cabe em 2 linhas; o aviso de sair sem salvar continua) */
+    #ed-sair span { display: none; }   /* (só a seta: pedido do usuário) */
+    #ed-sair.confirmar span { display: inline; }   /* (o "Sair sem salvar?" aparece) */
+    #ed-sair .ti { margin: 0; font-size: 17px; }
+    #ed-barra button { padding: 6px 9px; font-size: 13px; }
+    #ed-nome, #ed-autor-campo { flex: 1 1 120px; min-width: 0; max-width: none; font-size: 14px; padding: 6px 8px; }
+    #ed-situacao, #ed-nao-salvo { font-size: 12.5px; }
+    #ed-temas { top: calc(var(--ed-abaixo-da-barra, 104px) + 6px); grid-template-columns: repeat(2, minmax(0, 1fr)); width: calc(100vw - 20px); max-height: calc(100vh - var(--ed-abaixo-da-barra, 104px) - 20px); overflow-y: auto; }
+    .ed-tema-opcao canvas.ed-tema-previa { height: 70px; }
+    #ed-construcao #ed-biblioteca { left: 6px; right: 6px; bottom: 6px; height: 128px; padding: 6px 8px; }
+    .ed-abas { overflow-x: auto; scrollbar-width: none; }
+    .ed-abas::-webkit-scrollbar { display: none; }
+    .ed-aba { padding: 4px 7px; font-size: 12px; letter-spacing: 0; white-space: nowrap; }   /* (as 5 abas cabem numa linha) */
+    .ed-peca-h { width: 84px; padding: 4px; }
+    .ed-peca-h canvas.ed-previa-h { width: 74px; height: 52px; }
+    .ed-peca-h-nome { font-size: 11.5px; }
+    /* o painel do bloco vira uma gaveta embaixo, por cima da biblioteca */
+    #ed-construcao #ed-ferramentas { bottom: 140px; left: 50%; transform: translateX(-50%); gap: 8px; padding: 5px 8px; font-size: 14px; }
+    #ed-ferramentas .ed-chave { font-size: 14.5px; }
+    #ed-construcao #ed-painel { top: auto; left: 6px; right: 6px; bottom: 188px; width: auto; max-height: 14vh; padding: 8px 10px; }
+    #ed-painel h2 { font-size: 15px; margin: 0 0 4px; }
+    /* as barras viram botões (tocar abre a barra) */
+    #ed-painel.celular .ed-campos { display: flex; flex-wrap: wrap; gap: 6px; }
+    #ed-painel.celular .ed-parametro.recolhido { margin: 0; flex: 0 0 auto; }
+    #ed-painel.celular .ed-parametro.recolhido .ed-parametro-cabeca { gap: 6px; padding: 6px 10px; border: 1px solid var(--borda); border-radius: 8px;
+      background: var(--linha-fundo); font-size: 13px; cursor: pointer; }
+    #ed-painel.celular .ed-parametro.recolhido input[type=range] { display: none; }
+    #ed-painel.celular .ed-parametro.recolhido .ed-parametro-texto { display: none; }   /* (celular: só o ícone) */
+    #ed-painel.celular .ed-parametro.recolhido.aberto { flex-basis: 100%; }
+    #ed-painel.celular .ed-parametro.recolhido.aberto .ed-parametro-cabeca { border-color: var(--marca); background: rgba(167, 139, 250, 0.18); }
+    #ed-painel.celular .ed-parametro.recolhido.aberto input[type=range] { display: block; margin-top: 6px; }
+    #ed-painel.celular .ed-parametro.recolhido.aberto .ed-parametro-texto { display: inline; font-size: 13px; }   /* (aberta: o nome aparece) */
+    #ed-construcao #ed-recados { top: calc(var(--ed-abaixo-da-barra, 104px) + 10px); width: calc(100vw - 20px); }
+    #ed-gaveta { left: auto; right: 6px; bottom: auto; top: calc(var(--ed-abaixo-da-barra, 104px) + 6px); flex-direction: column; align-items: flex-end; }   /* (no celular: em cima, à direita, longe da gaveta do painel) */
+    #ed-botao-gaveta { width: 38px; height: 38px; font-size: 19px; }
+    #ed-atalhos { max-width: calc(100vw - 20px); max-height: 50vh; }
+    #ed-lista-situacao { top: calc(var(--ed-abaixo-da-barra, 104px) + 6px); width: calc(100vw - 20px); }
+    #ed-bloqueio-construcao { top: calc(var(--ed-abaixo-da-barra, 104px) + 6px); width: calc(100vw - 20px); }
+  }
   .ed-conexoes .livre, .ed-problemas .livre { color: #c9cede; }
   .ed-sequencia { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; counter-reset: passo; }
   .ed-sequencia li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--linha-fundo); cursor: pointer; border: 1px solid transparent; }
@@ -650,6 +730,9 @@
 
   /* ---------- só do editor externo ---------- */
   #editor { display: block; }
+  /* (o "Editor de pistas" do canto saiu: fica só o do meio, com o lápis — pedido do usuário, 30/11) */
+  #ed-lista .ed-lista-topo { display: none; }
+  .ext-subtitulo { display: inline-flex; align-items: center; gap: 8px; }
   .ext-inicio { max-width: 640px; margin: 40px auto; display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; }
   .ext-titulo { margin: 0; font-size: 64px; font-weight: 900; letter-spacing: 5px; line-height: 1; color: #fff; }
   .ext-subtitulo { margin: -8px 0 0; font-size: 18px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; color: var(--marca-clara); }
@@ -671,6 +754,10 @@
   .janela-ext .ti { color: var(--marca); }
   #codigo-texto { width: 100%; height: 140px; resize: none; font: 13px ui-monospace, Consolas, monospace; color: var(--texto); background: #0a0d13;
                   border: 1px solid var(--borda); border-radius: 8px; padding: 10px; word-break: break-all; }
+  .campo-ext { display: flex; flex-direction: column; gap: 5px; font-weight: 600; font-size: 14px; color: var(--apagado); }
+  .campo-ext input { font: 600 16px "Segoe UI", system-ui, sans-serif; color: var(--texto); background: var(--linha-fundo); border: 1px solid #333a4b;
+                     border-radius: 8px; padding: 9px 11px; }
+  .campo-ext input:focus { outline: none; border-color: var(--marca); }
   .linha-ext { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .dica-ext { margin: 0; color: var(--apagado); font-size: 13px; line-height: 1.45; }
   #teste-externo { position: fixed; inset: 0; z-index: 60; background: var(--fundo); }
@@ -679,13 +766,47 @@
   #teste-barra { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 10px; z-index: 2; font-size: 14px; }
   #teste-barra .espaco { flex: 1; }
   #teste-nome { font-weight: 700; }
-  #teste-contas, #teste-tempo { color: var(--apagado); font-variant-numeric: tabular-nums; }
+  /* o PLACAR do teste: uma caixinha para cada número (30/11, pedido do usuário:
+     separado e fácil de ver, parecido com a barra da corrida) */
+  .placar-teste { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+  .placar-teste > span { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 8px; font-weight: 700;
+                       font-variant-numeric: tabular-nums; border: 1px solid var(--borda); background: var(--linha-fundo); white-space: nowrap; }
+  .placar-teste .ti { font-size: 16px; }
+  .placar-teste .tempo { color: var(--texto); }
+  .placar-teste .tempo .ti { color: var(--marca); }
+  /* os 3 números num bloco só, divididos por uma linha (como a barra da corrida) */
+  .placar-teste > .contas { padding: 0; gap: 0; }
+  .placar-teste .contas > span { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; }
+  .placar-teste .contas > span + span { border-left: 1px solid var(--borda); }
+  .placar-teste .chegaram { color: #6ee7a0; }
+  .placar-teste .cairam { color: #fca5a5; }
+  /* no celular: o tempo centralizado em cima, os números embaixo */
+  @media (max-width: 760px) { .placar-teste { width: 100%; flex-direction: column; align-items: center; } }
   .modos-ext { display: inline-flex; border: 1px solid var(--borda); border-radius: 8px; overflow: hidden; }
   .modos-ext button { border: 0; border-radius: 0; padding: 6px 12px; background: var(--linha-fundo); }
   .modos-ext button.escolhido { background: var(--marca); color: #140c2b; font-weight: 700; }
   #teste-quantas { width: 70px; font: inherit; color: var(--texto); background: var(--linha-fundo); border: 1px solid #333a4b; border-radius: 8px; padding: 5px 8px; }
-  #teste-aviso-3d { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 2; max-width: 90vw; text-align: center; padding: 6px 12px; border-radius: 8px;
-                    background: rgba(252, 211, 77, 0.14); border: 1px solid rgba(252, 211, 77, 0.45); color: #fde68a; font-size: 13px; }
+  /* (30/11, pedido do usuário: maior, em cima, sem transparência) */
+  #teste-aviso-3d { position: absolute; top: 70px; left: 50%; transform: translateX(-50%); z-index: 2; width: max-content; max-width: calc(100vw - 20px);
+                    margin: 0; text-align: center; padding: 10px 18px; border-radius: 10px; background: #3b2f08; border: 2px solid #fcd34d; color: #fde68a;
+                    font-size: 17px; font-weight: 700; line-height: 1.35; box-shadow: 0 8px 24px rgba(0,0,0,0.5); }
+  #teste-aviso-3d { display: flex; align-items: center; gap: 12px; }
+  #teste-aviso-3d[hidden] { display: none; }
+  #teste-aviso-fechar { flex: none; padding: 4px 8px; font-size: 18px; color: #fde68a; background: transparent; border: 1px solid rgba(252, 211, 77, 0.6); border-radius: 8px; }
+  #teste-aviso-fechar:hover { background: rgba(252, 211, 77, 0.15); }
+  #teste-tela { touch-action: none; }
+  #teste-externo .gaveta-do-teste { position: absolute; right: 14px; bottom: 14px; z-index: 3; }
+  #teste-centralizar { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 3; display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; font-weight: 600; }
+  @media (max-width: 760px) {
+    .ext-inicio { margin: 20px auto; padding: 0 14px; }
+    .ext-titulo { font-size: 44px; letter-spacing: 3px; }
+    .ext-subtitulo { font-size: 15px; }
+    #teste-barra { top: 6px; left: 6px; right: 6px; gap: 6px; padding: 6px 8px; font-size: 13px; }
+    #teste-barra button { padding: 6px 9px; font-size: 13px; }
+    #teste-barra .espaco { flex-basis: 100%; height: 0; }
+    #teste-aviso-3d { font-size: 15px; padding: 8px 12px; }
+    .janela-ext { padding: 14px; }
+  }
 </style>
 </head>
 <body>
@@ -704,7 +825,7 @@
   <section id="ed-construcao" hidden>
     <canvas id="ed-tela"></canvas>
     <header id="ed-barra" class="cartao">
-      <button id="ed-sair"><i class="ti ti-arrow-left" aria-hidden="true"></i>Minhas pistas</button>
+      <button id="ed-sair"><i class="ti ti-arrow-left" aria-hidden="true"></i><span>Minhas pistas</span></button>
       <input id="ed-nome" maxlength="40" placeholder="Nome da pista" aria-label="Nome da pista" autocomplete="off">
       <!-- (só no editor externo) -->
       <input id="ed-autor-campo" maxlength="25" placeholder="Seu nome (autor)" aria-label="Autor" autocomplete="off" hidden>
@@ -716,7 +837,7 @@
       <span id="ed-situacao"></span>
       <span id="ed-nao-salvo" hidden>não salvo</span>
       <span class="ed-espaco"></span>
-      <button id="ed-testar" class="teste" title="Roda a pista como está agora (sem salvar), só nesta página, com bolinhas de teste"><i class="ti ti-flask" aria-hidden="true"></i>TESTE</button>
+      <button id="ed-testar" class="teste" title="Roda a pista como está agora (sem salvar), só nesta página, com bolinhas de teste"><i class="ti ti-flask" aria-hidden="true"></i>Testar</button>
       <button id="ed-salvar" class="principal" title="Salvar (Ctrl+S)"><i class="ti ti-device-floppy" aria-hidden="true"></i>Salvar</button>
     </header>
     <div id="ed-temas" class="cartao" hidden></div>
@@ -725,8 +846,41 @@
     <aside id="ed-painel" class="cartao"></aside>
     <div id="ed-ferramentas" class="cartao">
       <label class="ed-chave" title="Perto de uma conexão livre, o bloco encaixa sozinho"><input type="checkbox" id="ed-ima" checked> Ímã</label>
-      <label class="ed-chave" title="Mostra a direção da força de cada trecho e dos turbos"><input type="checkbox" id="ed-setas"> Setas da força</label>
+      <label class="ed-chave" title="Mostra o sentido da pista: para onde o chão empurra as bolinhas em cada trecho e nos turbos"><input type="checkbox" id="ed-setas"> Sentido da Pista</label>
+      <!-- (só em tela de toque/celular: o que no computador é tecla) -->
+      <span class="ed-so-toque">
+        <button id="ed-desfazer-toque" title="Desfazer" aria-label="Desfazer"><i class="ti ti-arrow-back-up" aria-hidden="true"></i></button>
+        <button id="ed-refazer-toque" title="Refazer" aria-label="Refazer"><i class="ti ti-arrow-forward-up" aria-hidden="true"></i></button>
+        <button id="ed-ver-tudo-toque" title="Ver a pista toda" aria-label="Ver a pista toda"><i class="ti ti-maximize" aria-hidden="true"></i></button>
+      </span>
     </div>
+    <!-- A engrenagem do editor: os comandos que não são óbvios (abre sozinha no computador; os comuns — clique, arrastar, zoom, girar, apagar, câmera, salvar — saíram a pedido do usuário, 30/11) -->
+    <div id="ed-gaveta">
+      <button id="ed-botao-gaveta" title="Comandos do editor" aria-label="Comandos do editor"><i class="ti ti-settings" aria-hidden="true"></i></button>
+      <div id="ed-atalhos" class="cartao" hidden>
+        <ul id="ed-atalhos-pc" class="ed-atalhos">
+          <li><span>Escolher vários</span><span><kbd>Shift</kbd> + arrastar no vazio</span></li>
+          <li><span>Pôr / tirar da escolha</span><span><kbd>Ctrl</kbd> + clique</span></li>
+          <li><span>Escolher todos</span><span><kbd>Ctrl</kbd> <kbd>A</kbd></span></li>
+          <li><span>Mover só ele</span><span><kbd>Shift</kbd> + arrastar o bloco</span></li>
+          <li><span>Copiar · recortar · colar</span><span><kbd>Ctrl</kbd> <kbd>C</kbd> <kbd>X</kbd> <kbd>V</kbd></span></li>
+          <li><span>Duplicar</span><span><kbd>Ctrl</kbd> <kbd>D</kbd></span></li>
+          <li><span>Desfazer · refazer</span><span><kbd>Ctrl</kbd> <kbd>Z</kbd> <kbd>Y</kbd></span></li>
+          <li><span>Pista toda</span><span><kbd>V</kbd></span></li>
+          <li><span>Desmarcar</span><span><kbd>Esc</kbd></span></li>
+        </ul>
+        <ul id="ed-atalhos-toque" class="ed-atalhos" hidden>
+          <li><span>Escolher o bloco</span><span>tocar</span></li>
+          <li><span>Mover o bloco</span><span>arrastar com um dedo</span></li>
+          <li><span>Câmera</span><span>arrastar no vazio · dois dedos</span></li>
+          <li><span>Zoom</span><span>pinça (abrir e fechar os dedos)</span></li>
+          <li><span>Pôr uma peça</span><span>tocar na peça embaixo</span></li>
+          <li><span>Pôr num lugar</span><span>arrastar a peça para cima</span></li>
+        </ul>
+      </div>
+    </div>
+    <!-- Aviso fixo enquanto o Ímã está desligado (como o do 3D no TESTE) -->
+    <div id="ed-aviso-ima" role="status" hidden><i class="ti ti-magnet-off" aria-hidden="true"></i> ÍMÃ DESLIGADO</div>
     <div id="ed-recados"></div>
   </section>
 </div>
@@ -747,13 +901,32 @@
   </div>
 </div>
 
+<!-- Gerar código: o nome da pista e o do autor (OK = gera o código) -->
+<div id="nomes-externo" class="centro-ext" hidden>
+  <div class="janela-ext cartao" role="dialog" aria-labelledby="nomes-titulo">
+    <h2 id="nomes-titulo"><i class="ti ti-code" aria-hidden="true"></i> Gerar código</h2>
+    <label class="campo-ext">Nome da pista <input id="nomes-pista" autocomplete="off" placeholder="Ex.: Descida Maluca"></label>
+    <label class="campo-ext">Seu nome <input id="nomes-autor" autocomplete="off" placeholder="Como você quer aparecer na live"></label>
+    <p id="nomes-erro" class="ext-erro"></p>
+    <div class="linha-ext"><span style="flex: 1"></span>
+      <button id="nomes-voltar"><i class="ti ti-arrow-back-up" aria-hidden="true"></i> Voltar</button>
+      <button id="nomes-ok" class="principal"><i class="ti ti-check" aria-hidden="true"></i> OK</button>
+    </div>
+  </div>
+</div>
+
 <!-- O TESTE da pista (física de verdade; SIMPLES ou 3D) -->
 <div id="teste-externo" hidden>
   <canvas id="teste-tela"></canvas>
   <div id="teste-barra" class="cartao">
     <span id="teste-nome"></span>
-    <span id="teste-tempo">00:00</span>
-    <span id="teste-contas"></span>
+    <span class="placar-teste" aria-live="off">
+      <span class="tempo" title="Tempo desde a largada"><i class="ti ti-clock" aria-hidden="true"></i><span id="teste-tempo">00:00</span></span>
+      <span class="contas">
+      <span class="chegaram" title="Chegaram" aria-label="Chegaram"><i class="ti ti-flag-filled" aria-hidden="true"></i><span id="teste-chegaram">0</span></span>
+      <span class="cairam" title="Caíram" aria-label="Caíram"><i class="ti ti-circle-arrow-down" aria-hidden="true"></i><span id="teste-cairam">0</span></span>
+      </span>
+    </span>
     <span class="espaco"></span>
     <span class="modos-ext" role="group" aria-label="Visual do teste">
       <button data-modo="simples" class="escolhido" title="Leve: igual ao editor, sem sombra">Simples</button>
@@ -762,9 +935,22 @@
     <label>Bolinhas <input type="number" id="teste-quantas" min="10" max="1000" value="200"></label>
     <button id="teste-largar" class="principal"><i class="ti ti-player-play" aria-hidden="true"></i> Largar</button>
     <button id="teste-recomecar"><i class="ti ti-refresh" aria-hidden="true"></i> Recomeçar</button>
-    <button id="teste-voltar"><i class="ti ti-arrow-back-up" aria-hidden="true"></i> Voltar ao editor</button>
+    <button id="teste-voltar"><i class="ti ti-arrow-back-up" aria-hidden="true"></i> Editor</button>
   </div>
-  <p id="teste-aviso-3d" hidden>O 3D pode ficar pesado em computadores mais fracos. Se travar, volte para o Simples.</p>
+  <!-- (centralizar a pista de novo: o zoom não deixa a pista sumir, mas dá para
+       arrastar para longe — pedido do usuário, 30/11) -->
+  <button id="teste-centralizar" class="cartao" title="Volta a câmera para a pista toda (V)"><i class="ti ti-focus-centered" aria-hidden="true"></i> Centralizar</button>
+  <!-- A engrenagem do TESTE (como a da corrida) -->
+  <div id="gaveta" class="gaveta-do-teste">
+    <button id="botao-gaveta" title="Controles do teste (Tab)" aria-label="Controles do teste"><i class="ti ti-settings" aria-hidden="true"></i></button>
+    <div id="controles" class="cartao" hidden>
+      <button data-teste="pausar"><i class="ti ti-player-pause" aria-hidden="true"></i> <span class="texto">Pausar</span> <kbd>Espaço</kbd></button>
+      <button data-teste="lenta"><i class="ti ti-clock-pause" aria-hidden="true"></i> Câmera lenta <kbd>C</kbd></button>
+      <button data-teste="toda"><i class="ti ti-maximize" aria-hidden="true"></i> Pista toda <kbd>V</kbd></button>
+      <p class="dica-teclas"><kbd>Esc</kbd> volta ao editor</p>
+    </div>
+  </div>
+  <div id="teste-aviso-3d" role="status" hidden><span>O 3D pode ficar pesado. Se travar, volte para o Simples.</span><button id="teste-aviso-fechar" title="Fechar o aviso" aria-label="Fechar o aviso"><i class="ti ti-x" aria-hidden="true"></i></button></div>
 </div>
 
 <script type="module" src="./externo.js"></script>

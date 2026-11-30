@@ -99,6 +99,13 @@ function montarGrade(zonas, folga = 0, CELULA = CELULA_PADRAO) {
   });
   return grade;
 }
+// (o editor: as setas do "Sentido da pista" usam a MESMA regra da física —
+// a mesma zona vence onde duas se cruzam, roleta gira, funil 3D vai para o
+// buraco, salão vai para a saída. Só leitura: não muda a física)
+export function direcoesDaPista(pista) {
+  const sim = { pista, grade: montarGrade(pista.zonas || []) };
+  return (x, y) => direcaoNoPonto(sim, x, y);
+}
 // A direção da força no ponto (ou null fora de qualquer zona) e a zona
 export function direcaoNoPonto(sim, x, y) {
   const lista = sim.grade.get(Math.floor(x / CELULA) * 65536 + Math.floor(y / CELULA));
@@ -278,6 +285,11 @@ export function criarMundo(RAPIER, pista, { ajuste = AJUSTE_PADRAO } = {}) {
   sim.canhoes = pista.canhoes || [];
   sim.funis = pista.funis || [];
   sim.celulas = montarCelulas(sim);
+  // PULO DA PAREDE: quais paredes são da roleta (o limite dela é maior)
+  if (pista.blocoDaParede && pista.blocos) {
+    const roletas = new Set(pista.blocos.filter((k) => k.tipo === "roleta").map((k) => k.id));
+    if (roletas.size) sim.paredeDaRoleta = Uint8Array.from(pista.blocoDaParede, (id) => (roletas.has(id) ? 1 : 0));
+  }
   return sim;
 }
 export function colocarBolinhas(sim, { quantas = 100, semente = 1 } = {}) {
@@ -625,6 +637,8 @@ export function passo(sim) {
     if (!b.viva) continue;
     b.ax = b.x; b.ay = b.y; b.ag = b.g;
     if (b.voo || b.tubo) continue;  // CANHÃO voando / FUNIL 3D no cano: nada empurra
+    // PULO DA PAREDE: a velocidade de antes do passo (a da batida)
+    if (SALTO_DA_PAREDE.ligado) { const v0 = b.corpo.linvel(); b.vx0 = v0.x; b.vy0 = v0.y; }
     // TURBO: dentro dele, um empurrão a mais (forca, m/s²) na direção dele —
     // que é a do trecho em que ele está (regra de direção). Igual ao turbo da
     // corrida original: força constante enquanto a bolinha está dentro.
@@ -752,7 +766,20 @@ export function passo(sim) {
     }
     // CANHÃO: voando, não cai nem bate em nada; no fim do voo, pousa
     if (b.voo) {
-      if (sim.passos < b.voo.fim) continue;
+      if (b.voo.livre) {
+        // CHOQUE NO AR: caindo solta na direção do choque, até o chão
+        const L = b.voo.livre;
+        L.antes = L.h; L.h += L.vz; L.vz -= L.g;
+        if (L.h > 0) continue;
+        // pousou: em cima de uma parede ou num vão fechado = cai
+        if (SALTO_DA_PAREDE.conferirPouso && lugarDePouso(sim, b.x, b.y) === "ruim") {
+          const vq = b.corpo.linvel();
+          sim.quedas.push({ id: b.id, x: b.x, y: b.y, ax: b.ax, ay: b.ay, vx: vq.x * ESCALA, vy: vq.y * ESCALA, passo: sim.passos });
+          b.caiu = true;
+          tirar(sim, b, false);
+          continue;
+        }
+      } else if (sim.passos < b.voo.fim) continue;
       b.colisor.setCollisionGroups(0xffffffff);
       b.corpo.setLinearDamping(a.atrito);
       b.voo = null;
@@ -776,7 +803,7 @@ export function passo(sim) {
         b.corpo.setLinvel({ x: dx * c.velocidade, y: dy * c.velocidade }, true);
         b.corpo.setLinearDamping(0);
         b.colisor.setCollisionGroups(0);
-        b.voo = { inicio: sim.passos, fim: sim.passos + passosNoAr, altura: c.altura };
+        b.voo = { inicio: sim.passos, fim: sim.passos + passosNoAr, altura: c.altura, canhao: c, de: [b.x, b.y] };   // (canhao e de — onde saiu: só para o desenho; não mudam a simulação)
         break;
       }
       if (b.voo) continue;
@@ -819,12 +846,184 @@ export function passo(sim) {
     // desenho (de onde caiu e com que velocidade, em px/s)
     const celDoPiso = sim.celulas ? celula(sim.celulas, b.x, b.y) : -1;
     if (!(celDoPiso >= 0 && sim.celulas.piso[celDoPiso]) && !emCimaDoPiso(sim, b.x, b.y)) {
-      sim.quedas.push({ id: b.id, x: b.x, y: b.y, vx: v.x * ESCALA, vy: v.y * ESCALA, passo: sim.passos });
+      sim.quedas.push({ id: b.id, x: b.x, y: b.y, ax: b.ax, ay: b.ay, vx: v.x * ESCALA, vy: v.y * ESCALA, passo: sim.passos });
       b.caiu = true;
       tirar(sim, b, false);
       continue;
     }
     b.parada = Math.hypot(v.x, v.y) < PARADA ? b.parada + 1 : 0;
+    if (SALTO_DA_PAREDE.ligado && sim.largou) talvezPularAParede(sim, b);
+  }
+  if (CHOQUE_NO_AR.ligado && sim.canhoes.length > 1) choquesNoAr(sim);
+}
+// ---------- PULO DA PAREDE (30/11, ideia e números do usuário) ----------
+// Batida MUITO forte e bem de frente numa parede com rampa: a bolinha pode
+// passar POR CIMA da parede (um pulinho, sem bater em nada) e, do outro lado,
+// cair da pista — ou, se houver chão ali (outra pista), continuar nele.
+// Medida (ver STATUS.md): a velocidade de frente contra a parede no passo em
+// que a bolinha ENCOSTA nela (a do passo anterior, antes do choque).
+// `limite` m/s (`limiteDaRoleta` nas paredes da roleta, onde as pás jogam a
+// bolinha reta e forte o tempo todo), `angulo` = o mínimo entre a direção
+// dela e a parede (90° = de frente; raspando não pula) e `chance` (sorteada
+// com a semente: todas as páginas iguais). Pedra e ilha (do outro lado é o
+// chão do mesmo bloco) não contam. Medido com 1.000: fora da roleta, ~1–3%
+// das bolinhas caem por corrida. ligado = false desliga (a corrida volta a
+// ser exatamente a de antes). conferirPouso = true: só pula se for cair fora
+// do chão ou num trecho livre (sem isso, pode entalar em cima/dentro de uma
+// parede ou no miolo fino da Divisão/Junção — o usuário achou ENGRAÇADO e
+// quis assim, 30/11: a corrida acaba mesmo assim, ver corrida.js
+// PARADAS_PARA_A_PAREDE, e a parede da morte as pega).
+export const SALTO_DA_PAREDE = { ligado: true, limite: 8, limiteDaRoleta: 18, angulo: 65, chance: 0.5, encosta: 2, conferirPouso: false };
+// ---------- CHOQUE NO AR (30/11, pedido do usuário) ----------
+// Bolinhas de CANHÕES DIFERENTES que se encontram no ar (perto no chão e na
+// mesma altura) batem como bolas de verdade (massas iguais, `quique`) e seguem
+// caindo na direção do choque até o chão: com chão embaixo (qualquer pista),
+// continuam; sem chão, caem. As do mesmo canhão não batem entre si (seria
+// mudar as pistas de 1 canhão). Medido: ~0,04 ms por passo com 2 canhões.
+export const CHOQUE_NO_AR = { ligado: true, quique: 0.6 };
+// O tiro sai da altura da boca do canhão (px; o desenho usa a mesma)
+export const ELEVACAO_DO_CANHAO = 25;
+// A altura de quem está no ar (px acima do chão), para o desenho e o choque.
+// arco = só a parte do arco (o desenho cresce a bolinha com ela); f = quanto
+// do voo já foi (0 a 1; no voo solto depois do choque, sobe até 1 em ~20 passos)
+export function alturaNoAr(sim, b, fracao = 0) {
+  const v = b.voo;
+  if (!v) return { h: 0, arco: 0, f: 1 };
+  if (v.livre) {
+    const L = v.livre, h = Math.max(0, L.antes + (L.h - L.antes) * fracao);
+    return { h, arco: h, f: Math.min(1, L.f0 + (1 - L.f0) * (sim.passos + fracao - L.desde) / 20) };
+  }
+  const f = Math.max(0, Math.min(1, (sim.passos + fracao - v.inicio) / Math.max(1, v.fim - v.inicio)));
+  const arco = v.altura * 4 * f * (1 - f);
+  return { h: arco + (v.canhao ? ELEVACAO_DO_CANHAO * (1 - f) : 0), arco, f };
+}
+// O PULINHO de quem bateu forte e a parede segurou (só desenho, px acima do chão)
+export const DURACAO_DO_QUIQUE = 20;   // passos
+export function alturaDoQuique(sim, b, fracao = 0) {
+  const q = b.quique;
+  if (!q) return 0;
+  const t = (sim.passos + fracao - q.passo) / DURACAO_DO_QUIQUE;
+  if (t >= 1) { b.quique = null; return 0; }
+  return t <= 0 ? 0 : q.altura * 4 * t * (1 - t);
+}
+// A parede com rampa que a bolinha está encostando (do lado dela), ou null
+function paredeEncostada(sim, x, y) {
+  const lista = sim.gradeDasParedes.get(Math.floor(x / CELULA_DAS_PAREDES) * 65536 + Math.floor(y / CELULA_DAS_PAREDES));
+  if (!lista) return null;
+  const P = sim.pontasDasParedes, L = sim.ladoDasParedes, limite = CONTATO + SALTO_DA_PAREDE.encosta;
+  let melhor = -1, md = Infinity, nx = 0, ny = 0, cx = 0, cy = 0;
+  for (let q = 0; q < lista.length; q++) {
+    const w = lista[q], i = w * 4, ax = P[i], ay = P[i + 1], bx = P[i + 2], by = P[i + 3];
+    if (x < (ax < bx ? ax : bx) - limite || x > (ax > bx ? ax : bx) + limite || y < (ay < by ? ay : by) - limite || y > (ay > by ? ay : by) + limite) continue;
+    const lado = L[w];
+    if (lado === 2) continue;
+    const dx = bx - ax, dy = by - ay, n = dx * dx + dy * dy || 1;
+    if (lado !== 0 && (dx * (y - ay) - dy * (x - ax)) * lado <= 0) continue;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / n));
+    const rx = x - ax - t * dx, ry = y - ay - t * dy, d = Math.hypot(rx, ry);
+    if (d > limite || d < 1e-6 || d >= md) continue;
+    melhor = w; md = d; nx = rx / d; ny = ry / d; cx = ax + t * dx; cy = ay + t * dy;
+  }
+  return melhor < 0 ? null : { w: melhor, nx, ny, cx, cy };
+}
+// O lugar de POUSO (do pulo da parede e do choque no ar): "fora" (sem chão:
+// cai), "bom" (um trecho da pista, longe de toda parede) ou "ruim" (em cima
+// ou dentro de uma parede, num vão fechado, na beirada sem trecho). Achado na
+// medição de 30/11: sem isso, quem pulava podia entalar dentro do miolo fino
+// do nariz da Divisão ou em cima de paredes (65 paradas na Maratona)
+function lugarDePouso(sim, x, y) {
+  if (!emCimaDoPiso(sim, x, y)) return "fora";
+  const zonas = sim.grade.get(Math.floor(x / CELULA) * 65536 + Math.floor(y / CELULA));
+  if (!zonas || !zonas.some((i) => dentroDoPoligono(x, y, sim.pista.zonas[i].poligono))) return "ruim";
+  const lista = sim.gradeDasParedes.get(Math.floor(x / CELULA_DAS_PAREDES) * 65536 + Math.floor(y / CELULA_DAS_PAREDES));
+  if (lista) {
+    const P = sim.pontasDasParedes;
+    for (const w of lista) {
+      const i = w * 4, ax = P[i], ay = P[i + 1], dx = P[i + 2] - ax, dy = P[i + 3] - ay, n = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / n));
+      if (Math.hypot(x - ax - t * dx, y - ay - t * dy) < CONTATO + 1) return "ruim";
+    }
+  }
+  return "bom";
+}
+// Pula a parede? (chamado depois do passo, com a bolinha no chão)
+function talvezPularAParede(sim, b) {
+  const S = SALTO_DA_PAREDE, vx = b.vx0, vy = b.vy0;
+  if (vx === undefined || vx * vx + vy * vy < S.limite * S.limite) return false;   // (devagar: nem procura a parede)
+  const p = paredeEncostada(sim, b.x, b.y);
+  if (!p) return false;
+  const vn = -(vx * p.nx + vy * p.ny);   // (m/s, de frente contra a parede)
+  const roleta = sim.paredeDaRoleta && sim.paredeDaRoleta[p.w];
+  if (vn < (roleta ? S.limiteDaRoleta : S.limite)) return false;
+  if (vn < Math.hypot(vx, vy) * Math.sin((S.angulo * Math.PI) / 180)) return false;
+  // do outro lado: chão do MESMO bloco = pedra/ilha (não conta)
+  const pista = sim.pista, alem = ESPESSURA / 2 + RAIO * 2 + 8, qx = p.cx - p.nx * alem, qy = p.cy - p.ny * alem;
+  if (pista.blocoDaParede && pista.blocoDoPiso && sim.gradeDosPisos) {
+    const lista = sim.gradeDosPisos.get(Math.floor(qx / CELULA) * 65536 + Math.floor(qy / CELULA));
+    if (lista) for (const i of lista) if (pista.blocoDoPiso[i] === pista.blocoDaParede[p.w] && dentroDoPoligono(qx, qy, pista.pisos[i])) return false;
+  }
+  const sorte = sorteador(((sim.semente || 1) ^ Math.imul(b.id + 1, 0x2c1b3c6d) ^ Math.imul(sim.passos + 1, 0x297a2d39)) >>> 0);
+  if (sorte() >= S.chance) {
+    // (subiu a rampa e voltou: a parede segura, como sempre; o desenho faz um
+    // pulinho no lugar — pedido do usuário, 30/11; b.quique é só para o desenho)
+    b.quique = { passo: sim.passos, altura: Math.min(24, 6 + vn * 1.2) };
+    return false;
+  }
+  // o pulo: segue na velocidade de antes da batida, por cima da parede, até
+  // passar dela (o centro a ~1 bolinha do outro lado)
+  const passos = Math.max(2, Math.ceil((2 * CONTATO + RAIO) / (vn * ESCALA * PASSO)));
+  // (pousaria em cima/dentro de uma parede ou num vão fechado: a parede segura)
+  if (S.conferirPouso && lugarDePouso(sim, b.x + vx * ESCALA * PASSO * passos, b.y + vy * ESCALA * PASSO * passos) === "ruim") return false;
+  b.corpo.setLinvel({ x: vx, y: vy }, true);
+  b.corpo.setLinearDamping(0);
+  b.colisor.setCollisionGroups(0);
+  b.voo = { inicio: sim.passos, fim: sim.passos + passos, altura: Math.min(40, 12 + vn * 1.2), canhao: null, de: [b.x, b.y], salto: true };
+  (sim.saltos || (sim.saltos = [])).push({ id: b.id, x: p.cx, y: p.cy, vn, passo: sim.passos, roleta: !!roleta });
+  return true;
+}
+// Choque no ar entre bolinhas de canhões diferentes (depois do passo)
+const CHOQUE_GRADE = new Map();
+function choquesNoAr(sim) {
+  const Q = CHOQUE_NO_AR, C = RAIO * 2;
+  CHOQUE_GRADE.clear();
+  const ar = [];
+  for (const b of sim.bolinhas) {
+    if (!b.viva || !b.voo || !b.voo.canhao || b.voo.livre) continue;
+    const { h } = alturaNoAr(sim, b);
+    const k = Math.floor(b.x / C) * 65536 + Math.floor(b.y / C);
+    const item = { b, h };
+    ar.push(item);
+    const l = CHOQUE_GRADE.get(k);
+    if (l) l.push(item); else CHOQUE_GRADE.set(k, [item]);
+  }
+  if (ar.length < 2) return;
+  const porPasso = ESCALA * PASSO;   // (m/s → px por passo)
+  for (const a of ar) {
+    if (a.b.voo.livre) continue;
+    const cx = Math.floor(a.b.x / C), cy = Math.floor(a.b.y / C);
+    for (let i = -1; i <= 1 && !a.b.voo.livre; i++) for (let j = -1; j <= 1 && !a.b.voo.livre; j++) {
+      const l = CHOQUE_GRADE.get((cx + i) * 65536 + cy + j);
+      if (!l) continue;
+      for (const o of l) {
+        if (o === a || o.b.voo.livre || o.b.voo.canhao === a.b.voo.canhao) continue;
+        const dx = a.b.x - o.b.x, dy = a.b.y - o.b.y, dh = a.h - o.h, d = Math.hypot(dx, dy, dh);
+        if (d >= C || d < 1e-6) continue;
+        // velocidades em px por passo (a de subir/descer vem do arco)
+        const sobe = (v) => { const D = Math.max(1, v.fim - v.inicio), f = (sim.passos - v.inicio) / D; return (v.altura * 4 * (1 - 2 * f) - ELEVACAO_DO_CANHAO) / D; };
+        const la = a.b.corpo.linvel(), lo = o.b.corpo.linvel();
+        const va = [la.x * porPasso, la.y * porPasso, sobe(a.b.voo)], vb = [lo.x * porPasso, lo.y * porPasso, sobe(o.b.voo)];
+        const n = [dx / d, dy / d, dh / d], u = (va[0] - vb[0]) * n[0] + (va[1] - vb[1]) * n[1] + (va[2] - vb[2]) * n[2];
+        if (u >= 0) continue;   // (já se afastando)
+        const k = ((1 + Q.quique) / 2) * u;
+        for (const [it, v, s] of [[a, va, -1], [o, vb, 1]]) {
+          const nv = [v[0] + s * k * n[0], v[1] + s * k * n[1], v[2] + s * k * n[2]], voo = it.b.voo, D = Math.max(1, voo.fim - voo.inicio);
+          it.b.corpo.setLinvel({ x: nv[0] / porPasso, y: nv[1] / porPasso }, true);
+          voo.livre = { h: it.h, antes: it.h, vz: nv[2], g: (8 * voo.altura) / (D * D), desde: sim.passos, f0: alturaNoAr(sim, it.b).f };
+        }
+        (sim.choques || (sim.choques = [])).push({ x: (a.b.x + o.b.x) / 2, y: (a.b.y + o.b.y) / 2, h: (a.h + o.h) / 2, passo: sim.passos, ids: [a.b.id, o.b.id] });
+        break;
+      }
+    }
   }
 }
 // A corrida tira uma bolinha por uma regra dela (ex.: a parede da morte)

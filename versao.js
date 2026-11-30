@@ -7,7 +7,10 @@
 // REGRA DO NÚMERO (30/11, decisão do usuário): COISA NOVA (peça nova,
 // mecânica nova, algo que não existia) sobe o número INTEIRO (1.0 → 2.0);
 // CORREÇÃO de algo que já existe sobe o número depois do ponto (1.0 → 1.1).
-// Uma pista feita numa versão MAIS NOVA que a sua não abre (o painel avisa
-// para atualizar o programa); as feitas em versões antigas abrem sempre.
+// Pista de outra versão (conferido em 30/11 com 1.0 ↔ 1.5): a de versão
+// ANTIGA abre sempre; a de versão MAIS NOVA também abre, desde que só use o
+// que esta versão conhece — se tiver algo novo (peça, opção), não abre e o
+// aviso diz "Pista feita na vX (mais nova que esta): atualize o programa".
+// (Só muda o formato do código — FORMATO em codigo.js — se a regra mudar.)
 
-export const VERSAO_DO_JOGO = "1.0";
+export const VERSAO_DO_JOGO = "1.5";

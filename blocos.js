@@ -32,7 +32,8 @@ import { ESPESSURA, GARGALO, RAIO as RAIO_DA_BOLINHA } from "./fisica.js";
 // O tema padrão (pedido do usuário, 28/11: o CLÁSSICO como fundo de tudo;
 // antes era o Espacial). Pista sem tema usa este.
 export const TEMA_DE_CIMA = "classico";
-export const GRUPOS = ["Obrigatórios", "Trechos", "Salões", "Mecânicas"];
+// (as abas da biblioteca do editor; nomes curtos e os SOLTOS à parte — pedido do usuário, 30/11)
+export const GRUPOS = ["Base", "Pista", "Salas", "Peças", "Soltos"];
 
 const opcao = (id, rotulo, opcoes, padrao) => ({ id, rotulo, opcoes, padrao });
 // BOTÕES EMBAIXO DO BLOCO (regra do usuário, 28/11, para todos os blocos, os de
@@ -86,7 +87,7 @@ export const DESCIDA_DA_LARGADA = 4;
 
 export const BLOCOS = {
   comeco: {
-    nome: "COMEÇO", grupo: "Obrigatórios", icone: "flag", unico: "comeco", semEntrada: true,
+    nome: "Começo: Funil", grupo: "Base", icone: "flag", unico: "comeco", semEntrada: true,
     descricao: "A largada: a caixa onde as bolinhas esperam atrás da porteira.",
     params: [
       numero("largura", "Largura da largada", 400, 1400, 20, 800),
@@ -103,14 +104,14 @@ export const BLOCOS = {
                       ...lados("corredor", g.saida.p[0] - PONTA / 2, p.corredor)],
   },
   final: {
-    nome: "FINAL", grupo: "Obrigatórios", icone: "flag-check", unico: "final", final: true,
+    nome: "Final: Reta", grupo: "Base", icone: "flag-check", unico: "final", final: true,
     descricao: "A chegada: quem cruza a linha quadriculada termina.",
     params: [corredor()],
     aplicar(t) { t.chegada(); },
     alcas: (p) => lados("corredor", 100, p.corredor),
   },
   reta: {
-    nome: "Reta", grupo: "Trechos", icone: "minus",
+    nome: "Reta", grupo: "Pista", icone: "minus",
     descricao: "Um corredor reto. Sem paredes de um lado (ou dos dois: uma ponte), quem passa da beirada cai.",
     params: [numero("comprimento", "Comprimento", 60, 3000, 10, 400), corredor(), botao(opcao("laterais", "Laterais", LATERAIS, 0))],
     botoes: [parede("reta-esq", 1), parede("reta-dir", 2)],
@@ -119,7 +120,7 @@ export const BLOCOS = {
                    linear("corredor", [p.comprimento / 2, p.corredor / 2], [0, 1], 2), linear("corredor", [p.comprimento / 2, -p.corredor / 2], [0, -1], 2)],
   },
   curva: {
-    nome: "Curva", grupo: "Trechos", icone: "corner-up-right",
+    nome: "Curva", grupo: "Pista", icone: "corner-up-right",
     descricao: "Vira para a direita ou para a esquerda, com raio de verdade (a força acompanha a curva).",
     params: [
       numero("raio", "Raio", 150, 1500, 10, 420),
@@ -150,7 +151,7 @@ export const BLOCOS = {
   zigue: {
     // (fora da biblioteca desde 28/11, pedido do usuário: dá para fazer com
     // curvas; continua aqui para as pistas que já usam, como as oficiais)
-    nome: "Zigue-zague", grupo: "Trechos", icone: "wave-sine", oculto: true,
+    nome: "Zigue-zague", grupo: "Pista", icone: "wave-sine", oculto: true,
     descricao: "Curvas para um lado e para o outro (chicane). Sai na mesma direção em que entrou, um pouco para o lado.",
     params: [fixo(numero("raio", "Raio", 200, 1200, 10, 380)), numero("angulo", "Ângulo de cada curva", 15, 70, 5, 35, "°"),
              numero("vezes", "Trocas de lado", 1, 6, 1, 3, ""), corredor()],
@@ -170,7 +171,7 @@ export const BLOCOS = {
     },
   },
   funil: {
-    nome: "Funil", grupo: "Trechos", icone: "filter",
+    nome: "Afunilado", grupo: "Pista", icone: "filter",   // (era "Funil": o nome ficou para o Funil 3D — pedido do usuário, 30/11)
     descricao: "Muda a largura do corredor aos poucos (afina ou alarga).",
     params: [numero("comprimento", "Comprimento", 60, 2000, 10, 300), corredor(), numero("largura", "Largura no fim", 60, 600, 10, 100)],
     aplicar(t, p) { t.reta(PONTA); t.funil(p.comprimento, p.largura); t.reta(PONTA); },
@@ -179,7 +180,7 @@ export const BLOCOS = {
                    linear("corredor", [PONTA, p.corredor / 2], [0, 1], 2), linear("corredor", [PONTA, -p.corredor / 2], [0, -1], 2)],
   },
   salao: {
-    nome: "Salão de pinos", grupo: "Salões", icone: "grain", larguraFixa: true,
+    nome: "Salão de pinos", grupo: "Salas", icone: "grain", larguraFixa: true,
     descricao: "Um salão alongado: alarga, segue largo com pinos que desviam as bolinhas e afina de novo, na mesma direção.",
     params: [
       numero("largura", "Largura", 300, 1400, 10, 560),
@@ -219,7 +220,7 @@ export const BLOCOS = {
     },
   },
   bifurcacao: {
-    nome: "Bifurcação (ilha)", grupo: "Salões", icone: "git-fork", larguraFixa: true,
+    nome: "Bifurcação (ilha)", grupo: "Salas", icone: "git-fork", larguraFixa: true,
     descricao: "O corredor alarga, uma ilha arredondada divide em dois caminhos (cada um com a sua força) e eles se juntam de novo.",
     params: [numero("comprimento", "Comprimento da ilha", 300, 2500, 10, 700), numero("ilha", "Largura da ilha", 40, 600, 10, 120),
              fixo(numero("ramo", "Largura de cada caminho", 60, 400, 10, 110)), corredor()],
@@ -237,14 +238,14 @@ export const BLOCOS = {
                    ...lados("corredor", PONTA / 2, p.corredor)]; },
   },
   arco: {
-    nome: "FINAL: ARCO", grupo: "Obrigatórios", icone: "circle-dashed-check", unico: "final", final: true,
+    nome: "Final: Arco", grupo: "Base", icone: "circle-dashed-check", unico: "final", final: true,
     descricao: "A chegada num arco: duas colunas e a linha entre elas; chega quem passa por baixo.",
     params: [corredor()],
     aplicar(t) { t.arcoDeChegada(); },
     alcas: (p) => lados("corredor", 60, p.corredor),
   },
   divisao: {
-    nome: "Divisão", grupo: "Trechos", icone: "arrows-split-2", larguraFixa: true,
+    nome: "Divisão", grupo: "Pista", icone: "arrows-split-2", larguraFixa: true,
     descricao: "Um corredor que vira dois: alarga, um nariz divide e saem duas saídas paralelas, coladas uma na outra.",
     // (28/11, pedido do usuário: SEMPRE paralela e colada, sem os ramos — ramos
     // se fazem com Reta e Curva; abertura e pontas ficam só para o que já está salvo)
@@ -255,7 +256,7 @@ export const BLOCOS = {
     alcas: (p, g) => alcasDaDivisao(p, g),
   },
   juncao: {
-    nome: "Junção", grupo: "Trechos", icone: "arrows-join-2", inverso: "divisao", larguraFixa: true,
+    nome: "Junção", grupo: "Pista", icone: "arrows-join-2", inverso: "divisao", larguraFixa: true,
     descricao: "Dois corredores que viram um: duas entradas paralelas, coladas, e uma saída (a Divisão ao contrário).",
     params: [fixo(numero("angulo", "Abertura dos ramos", 15, 75, 5, 35, "°")), fixo(opcao("forma", "Pontas", [[0, "Em V"], [1, "Paralelas"]], 0)),
              fixo(numero("raio", "Raio das curvas", 200, 1200, 10, 450)), fixo(numero("abertura", "Comprimento do estreitamento", 120, 800, 10, 220)),
@@ -265,7 +266,7 @@ export const BLOCOS = {
     alcas: (p, g) => alcasDaDivisao(p, g.original).map((a) => ({ ...a, ponto: g.mapa(a.ponto), eixo: [-a.eixo[0], -a.eixo[1]] })),
   },
   roleta: {
-    nome: "ROLETA", grupo: "Mecânicas", icone: "wheel", larguraFixa: true,
+    nome: "Roleta", grupo: "Peças", icone: "wheel", larguraFixa: true,
     descricao: "Um tambor com pás que giram de verdade; as bolinhas giram junto e saem quando o giro as leva pela boca de saída.",
     params: [numero("raio", "Tamanho do tambor", 180, 700, 10, 320), numero("saida", "Direção da saída", -135, 135, 45, 0, "°"),
              fixo(numero("pas", "Pás", 2, 8, 1, 4, "")), numero("voltas", "Velocidade das pás", 20, 400, 10, 120, "°/s"),
@@ -286,7 +287,7 @@ export const BLOCOS = {
     },
   },
   canhao: {
-    nome: "CANHÃO", grupo: "Mecânicas", icone: "rocket", larguraFixa: true,
+    nome: "Canhão", grupo: "Peças", icone: "rocket", larguraFixa: true,
     descricao: "As bolinhas fazem fila no cano e são disparadas por cima de um vão sem chão, até a plataforma do outro lado.",
     params: [numero("distancia", "Tamanho do vão", 100, 1600, 10, 500), fixo(numero("velocidade", "Força do disparo", 8, 40, 1, 16, "m/s")), corredor()],
     aplicar(t, p) { t.canhao({ distancia: p.distancia, velocidade: p.velocidade }); },
@@ -296,7 +297,7 @@ export const BLOCOS = {
   funil3d: {
     // (ideia do usuário, 28/11: esboço aprovado — gira bastante se entrar de
     // lado, desce reto se entrar no meio; cano reto por baixo; tamanho fixo)
-    nome: "FUNIL 3D", grupo: "Mecânicas", icone: "tornado", larguraFixa: true,
+    nome: "Funil", grupo: "Peças", icone: "tornado", larguraFixa: true,
     descricao: "Uma bacia que afunda até um buraco no meio. Entrando pelo meio, a bolinha desce direto; entrando de lado, ela fica girando até cair. Sai por um cano por baixo, logo depois da bacia.",
     params: [numero("mira", "Por onde entra", -100, 100, 25, 100, "%"), fixo(numero("raio", "Tamanho da bacia", 600, 600, 50, 600)), corredor()],
     aplicar(t, p) { t.funil3d({ mira: p.mira / 100, raio: p.raio }); },
@@ -304,7 +305,7 @@ export const BLOCOS = {
     alcas: (p) => { const { S, c } = centroDoFunil3d(p.mira / 100, p.corredor, p.raio); return [linear("mira", [S, c], [0, -1], 100 / maximoDaMira(p.corredor, p.raio)), ...lados("corredor", 40, p.corredor)]; },
   },
   turbo_solto: {
-    nome: "TURBO", grupo: "Mecânicas", icone: "bolt", solto: true,
+    nome: "Turbo", grupo: "Soltos", icone: "bolt", solto: true,
     descricao: "Uma placa que empurra quem passa por cima, na direção da seta. Vai em qualquer lugar, em qualquer giro.",
     params: [numero("comprimento", "Comprimento", 60, 1500, 10, 220), numero("largura", "Largura", 30, 800, 5, 128), numero("forca", "Força", 4, 40, 1, 12, "m/s²")],
     aplicar(t, p) {
@@ -318,7 +319,7 @@ export const BLOCOS = {
   // pino redondo que, ao ser tocado, joga a bolinha para fora, na direção de
   // onde ela bateu (do centro do bumper para a bolinha). Física em fisica.js
   bumper: {
-    nome: "BUMPER", grupo: "Mecânicas", icone: "circle-dot", solto: true, semGiro: true,
+    nome: "Bumper", grupo: "Soltos", icone: "circle-dot", solto: true, semGiro: true,
     descricao: "Um pino que rebate: quem encosta é jogado rápido para o lado, conforme o lugar onde bateu. Vai em qualquer lugar.",
     params: [numero("raio", "Tamanho", 20, 120, 5, 40), numero("forca", "Força da batida", 6, 30, 1, 14, "m/s")],
     aplicar(t, p) { t.bumpers.push({ centro: [0, 0], raio: p.raio, forca: p.forca }); },
@@ -330,7 +331,7 @@ export const BLOCOS = {
   // (fade). Os lugares dos pedaços são sorteados com a semente (igual em
   // todas as páginas). Física em fisica.js
   caixa: {
-    nome: "CAIXA", grupo: "Mecânicas", icone: "box", solto: true,
+    nome: "Caixa", grupo: "Soltos", icone: "box", solto: true,
     descricao: "Uma caixa que despedaça quando uma bolinha encosta: os pedaços prendem quem bateu, caem em volta e trancam a passagem por 7 segundos.",
     // Área dos pedaços = vezes o tamanho da caixa (29/11, pedido do usuário:
     // por padrão do tamanho da caixa): o raio da área é area_x × meio lado
@@ -342,7 +343,7 @@ export const BLOCOS = {
   // (o TURBO com chão, encaixado no percurso: das pistas em sequência; a
   // biblioteca agora tem o TURBO solto)
   turbo: {
-    nome: "TURBO com chão", grupo: "Mecânicas", icone: "bolt", oculto: true,
+    nome: "Turbo com chão", grupo: "Peças", icone: "bolt", oculto: true,
     descricao: "Uma reta com a placa de turbo: empurra quem passa, na direção do trecho.",
     params: [numero("comprimento", "Comprimento", 100, 1500, 10, 250), numero("forca", "Força", 4, 40, 1, 12, "m/s²"), corredor()],
     aplicar(t, p) { t.turbo(p.comprimento, p.forca); },
@@ -358,6 +359,45 @@ function alcasDaDivisao(p, g) {
           linear("raio", [s0.p[0] - u0[0] * 80, s0.p[1] - u0[1] * 80], [1, 0], 1),
           ...lados("corredor", PONTA / 2, p.corredor)];
 }
+
+// DEGRAUS (30/11, pedido e aprovação do usuário): no editor, os tamanhos e as
+// forças NÃO aparecem em px ou m/s — aparecem como degraus 1, 2, 3... (o 1 é o
+// começo da barra) e com MENOS opções (pulos maiores). Só a barra e o número na
+// tela mudam: o valor guardado no bloco continua o de verdade, as pistas salvas
+// fora de um degrau mantêm o delas e os códigos de pista não mudam (cada pulo é
+// múltiplo do passo de antes e começa num valor que já existia). Graus e
+// contagens continuam como antes. [passo, começo] — começo = onde fica o degrau 1
+// (sem ele, o mínimo). Parâmetro novo de tamanho/força = uma linha aqui.
+const DEGRAUS = {
+  comeco: { largura: [80], corredor: [40] },
+  reta: { comprimento: [340] },
+  curva: { raio: [90] },
+  funil: { comprimento: [120], largura: [40] },
+  salao: { largura: [130], comprimento: [180] },
+  bifurcacao: { comprimento: [200], ilha: [40] },
+  roleta: { raio: [70], voltas: [50], folga: [0.2] },
+  canhao: { distancia: [100] },
+  funil3d: { mira: [25] },
+  turbo_solto: { comprimento: [160], largura: [60, 68], forca: [4] },
+  bumper: { raio: [10], forca: [2] },
+  caixa: { lado: [10] },
+};
+for (const [tipo, lista] of Object.entries(DEGRAUS)) {
+  const def = BLOCOS[tipo];
+  if (!def) continue;
+  def.params = def.params.map((c) => {
+    if (!lista[c.id] || c.fixo || c.opcoes) return c;
+    const [passo, inicio = c.min] = lista[c.id], ultimo = Number((inicio + Math.floor((c.max - inicio) / passo + 1e-9) * passo).toFixed(6));
+    return { ...c, degraus: true, passo, inicio, ultimo };
+  });
+}
+// o degrau de um valor (1 = o começo; valor entre dois degraus = o mais perto)
+export function degrauDe(c, v) {
+  const n = Math.round((c.ultimo - c.inicio) / c.passo) + 1;
+  return Math.max(1, Math.min(n, Math.round((v - c.inicio) / c.passo) + 1));
+}
+export const valorDoDegrau = (c, k) => Number((c.inicio + (k - 1) * c.passo).toFixed(6));
+export const quantosDegraus = (c) => Math.round((c.ultimo - c.inicio) / c.passo) + 1;
 
 export const nomeDoBloco = (tipo) => (BLOCOS[tipo] ? BLOCOS[tipo].nome : tipo);
 // Os parâmetros de um bloco (o que veio + o padrão do que falta), dentro dos
@@ -507,17 +547,20 @@ export const emSequencia = (blocos) => blocos.length > 0 && blocos.every((b) => 
 // limite de bolinhas do programa). Devolve {ok, pista, erros, avisos, ligacoes}
 // (ligacoes: [idDeQuemSai, idDeQuemEntra, saida, entrada]): erros impedem
 // correr; avisos não (montagem livre: conexão solta é aviso).
-export function montarPista(definicao, { quantas = 1000 } = {}) {
+// lados: false = sem o lado da rampa de cada parede (ladoDasParedes = null). Só o
+// editor usa, DURANTE um arrasto (é ~metade do custo e o desenho 2D não usa);
+// ao soltar, ele monta de novo completo. Física, 3D e corrida: sempre completo.
+export function montarPista(definicao, { quantas = 1000, lados = true } = {}) {
   const erros = [], avisos = [];
   let blocos = Array.isArray(definicao && definicao.blocos) ? definicao.blocos.filter((b) => b && typeof b === "object") : [];
   for (const b of blocos) if (!BLOCOS[b.tipo]) erros.push({ texto: `Bloco desconhecido: ${b.tipo}.`, bloco: b.id });
   blocos = blocos.filter((b) => BLOCOS[b.tipo]);
   if (emSequencia(blocos)) blocos = encadear(blocos, quantas);
   const comecos = blocos.filter((b) => b.tipo === "comeco"), finais = blocos.filter((b) => BLOCOS[b.tipo].final);
-  if (!comecos.length) erros.push({ texto: "Falta o COMEÇO." });
-  if (comecos.length > 1) erros.push({ texto: "Só pode haver um COMEÇO.", bloco: comecos[1].id });
-  if (!finais.length) erros.push({ texto: "Falta o FINAL (ou o FINAL: ARCO)." });
-  if (finais.length > 1) erros.push({ texto: "Só pode haver uma chegada: o FINAL ou o FINAL: ARCO.", bloco: finais[1].id });
+  if (!comecos.length) erros.push({ texto: "Falta o Começo." });
+  if (comecos.length > 1) erros.push({ texto: "Só pode haver um Começo.", bloco: comecos[1].id });
+  if (!finais.length) erros.push({ texto: "Falta o Final." });   // (só isso: pedido do usuário, 30/11)
+  if (finais.length > 1) erros.push({ texto: "Só pode haver uma chegada: o Final: Reta ou o Final: Arco.", bloco: finais[1].id });
   const pista = { nome: (definicao && definicao.nome) || "Pista", tema: (definicao && definicao.tema) || TEMA_DE_CIMA, modo: "cima",
                   paredes: [], ladoDasParedes: [], blocoDaParede: [], blocoDoPiso: [], postes: [], zonas: [], pisos: [], obstaculos: [], turbos: [], rotores: [], canhoes: [], funis: [], bumpers: [], caixas: [], arco: null, blocos: [], caminho: [] };
   const info = new Map(), chaoDosBlocos = new Map();
@@ -599,7 +642,7 @@ export function montarPista(definicao, { quantas = 1000 } = {}) {
     if (b === final) break;
   }
   if (final && !vistos.has(final.id)) {
-    avisos.push({ texto: "O percurso não chega na chegada pelos encaixes: depois do último encaixe, o caminho (Top 10 e parede) vai reto até ela.", bloco: final.id });
+    avisos.push({ texto: "Final não encaixado.", bloco: final.id, localizar: true });   // (curto: pedido do usuário, 30/11; o caminho segue reto do último encaixe até ele)
     juntar(final.caminho);
   }
   // Avisos (montagem livre: nada disso impede correr)
@@ -628,7 +671,7 @@ export function montarPista(definicao, { quantas = 1000 } = {}) {
       pista.cruzados.add(a.id); pista.cruzados.add(b.id);
     }
   }
-  pista.ladoDasParedes = ladosDasParedes(pista.paredes, pista.blocoDaParede, chaoDosBlocos);
+  pista.ladoDasParedes = lados ? ladosDasParedes(pista.paredes, pista.blocoDaParede, chaoDosBlocos) : null;
   return { ok: erros.length === 0, pista, erros, avisos, ligacoes, cruzados: pista.cruzados || new Set() };
 }
 function caixaDe(pontos) {

@@ -14,7 +14,7 @@
 // As cores vêm dos temas atuais (temas.js). Só desenho: a física não muda.
 // Tudo que é experimento fica em VISUAL (o laboratório deixa mexer).
 
-import { BEIRADA, ESPESSURA, RAIO, emCimaDoPiso, sorteador } from "./fisica.js";
+import { BEIRADA, ESPESSURA, RAIO, alturaDoQuique, alturaNoAr, emCimaDoPiso, sorteador } from "./fisica.js";
 import { TEMAS, TEMA_PADRAO } from "./temas.js";
 import { adesivoDaSkin, adesivosDeImagem, brilhoDeSub, luzDaBolinha } from "./bolinhas.js";
 
@@ -726,7 +726,7 @@ export function desenharQuadro(d, ctx, cam, w, h, dpr, sim, fracao, agora, antes
   const sp = d.sombraDaPlataforma;
   if (!pula.has("sombraPlataforma")) ctx.drawImage(sp.canvas, sp.x0, sp.y0, sp.w, sp.h);
   // Quem caiu: desce para o cenário (atrás da plataforma) e some
-  desenharQuedas(d, ctx, sim, alto, false);
+  desenharQuedas(d, ctx, sim, alto, false, fracao);
   // A PLATAFORMA (lateral, piso, material, sombras no piso, chegada e as
   // laterais das paredes, pedras e pinos) não se mexe: vem pronta dos
   // LADRILHOS (desempenho, 28/11: redesenhá-la a cada quadro custava ~20 ms
@@ -736,9 +736,9 @@ export function desenharQuadro(d, ctx, cam, w, h, dpr, sim, fracao, agora, antes
   else desenharLadrilhos(d, ctx, z, dpr, vis);
   // Quem cai pelo lado da FRENTE (o lado da lateral que a câmera vê) desce
   // por cima da plataforma, junto da lateral dela: dá para ver caindo
-  desenharQuedas(d, ctx, sim, alto, true);
+  desenharQuedas(d, ctx, sim, alto, true, fracao);
   // Os turbos (no piso; as setas andam, então não vão nos ladrilhos)
-  if (pista.turbos && pista.turbos.length) desenharTurbos(ctx, pista.turbos, agora, vis);
+  if (pista.turbos && pista.turbos.length) desenharTurbos(ctx, pista.turbos, agora, vis, d);
   for (const c of pista.canhoes || []) { const L = c.velocidade * 30 * c.duracao; desenharPouso(d, rec.perto(c.de[0] + c.dir[0] * L, c.de[1] + c.dir[1] * L, 400) ? ctx : pincelCego(ctx), c); }
   if (antesDasBolinhas) { ctx.save(); antesDasBolinhas(ctx); ctx.restore(); }
   const passo = Math.max(1, 1.2 / Math.max(0.2, cam.zoom) / Math.max(0.15, Math.hypot(vx, vy)));
@@ -770,7 +770,7 @@ export function desenharQuadro(d, ctx, cam, w, h, dpr, sim, fracao, agora, antes
     }
     // saindo do cano: "sobe" da boca (cresce em 0,25 s)
     if (b.saiuDoCano !== undefined) { const t = (sim.passos + fracao - b.saiuDoCano) / 15; if (t < 1) esc = 0.55 + 0.45 * t; }
-    vivas.push([b, px, py, esc]);
+    vivas.push([b, px, py, esc, b.quique ? alturaDoQuique(sim, b, fracao) : 0]);
   }
   if (pula.has("bolinhas")) vivas.length = 0;
   const sc = d.sombraDeContato;
@@ -789,8 +789,23 @@ export function desenharQuadro(d, ctx, cam, w, h, dpr, sim, fracao, agora, antes
     ctx.drawImage(luzDaBolinha, x - r, y - r, r * 2, r * 2);
     ctx.globalAlpha = 1;
   }
-  for (const [b, x0, y0, esc] of vivas) {
-    const x = x0 + bx * esc, y = y0 + by * esc, R = RAIO * esc;
+  // (quem está ENTRANDO num canhão de costas para a câmera é desenhado só pelo
+  // próprio canhão, por cima da porta e sumindo aos poucos — senão a metade de
+  // fora ficava inteira por baixo do fade; ver desenharCanhao)
+  const [cqx, cqy] = alto(-1), portas = [];
+  for (const c of pista.canhoes || []) if (c.dir[0] * cqx + c.dir[1] * cqy < 0) portas.push([c, traseiraDoCanhao(c)]);
+  const entrandoNoCanhao = (x, y) => {
+    for (const [c, XT] of portas) {
+      const u = (x - c.de[0]) * c.dir[0] + (y - c.de[1]) * c.dir[1];
+      if (u > XT - 14 && u < XT + 90 && Math.abs((x - c.de[0]) * -c.dir[1] + (y - c.de[1]) * c.dir[0]) < 160) return true;
+    }
+    return false;
+  };
+  for (const [b, x0, y0, esc, hq] of vivas) {
+    if (portas.length && entrandoNoCanhao(x0, y0)) continue;
+    // (hq: o pulinho de quem bateu forte e a parede segurou; a sombra fica no chão)
+    const [qx, qy] = hq ? alto(hq) : [0, 0];
+    const x = x0 + bx * esc + qx, y = y0 + by * esc + qy, R = RAIO * esc;
     if (b.skin === 5) {
       ctx.globalAlpha = pulso;
       ctx.drawImage(brilhoDeSub, x - R * 3, y - R * 3, R * 6, R * 6);
@@ -836,23 +851,80 @@ export function desenharQuadro(d, ctx, cam, w, h, dpr, sim, fracao, agora, antes
   if (pista.arco) desenharArco(ctx, pista.arco, d, alto);
   // CANHÃO: o cano por cima do fim do canal (quem está dentro fica escondido)
   // e o clarão na boca logo depois de um disparo
-  for (const c of pista.canhoes || []) {
+  // (do mais LONGE da câmera para o mais PERTO: com dois canhões um por cima do
+  // outro na tela, o de trás não cobre mais o da frente — visto pelo usuário,
+  // 30/11. "Perto" = mais para o lado de onde a câmera olha: o contrário do
+  // deslocamento do alto; o meio do canhão, que vai 200 px para trás da boca)
+  const [lx, ly] = alto(-1);
+  const profundidade = (c) => (c.de[0] - c.dir[0] * 100) * lx + (c.de[1] - c.dir[1] * 100) * ly;
+  // CANHÃO DE COSTAS (boca virada para longe da câmera — pedido do usuário,
+  // 30/11): o clarão e as bolinhas dele que estão ATRÁS da boca são desenhados
+  // ANTES do corpo, que cobre o que está atrás dele; as outras voando continuam
+  // por cima de tudo, depois
+  const jaDesenhadas = new Set();
+  for (const c of [...(pista.canhoes || [])].sort((p1, p2) => profundidade(p1) - profundidade(p2))) {
     let disparo = Infinity;
-    for (const [b] of voando) disparo = Math.min(disparo, sim.passos + fracao - b.voo.inicio);
-    desenharCanhao(rec.perto(c.de[0], c.de[1], 500) ? ctx : pincelCego(ctx), c, d, alto, disparo);
+    // (o clarão é só do canhão que atirou: antes todos piscavam juntos — visto pelo usuário, 30/11)
+    for (const [b] of voando) if (b.voo.canhao === c) disparo = Math.min(disparo, sim.passos + fracao - b.voo.inicio);
+    const pincel = rec.perto(c.de[0], c.de[1], 500) ? ctx : pincelCego(ctx);
+    // (a bolinha dele que ainda não saiu para o lado da câmera fica atrás do
+    // corpo: de costas = todas, pois vão para longe; de frente = só as que
+    // ainda estão dentro do cano, antes da boca)
+    const deCostas = c.dir[0] * lx + c.dir[1] * ly < 0;
+    const boca = c.de[0] * lx + c.de[1] * ly, fundo = (c.de[0] - c.dir[0] * 200) * lx + (c.de[1] - c.dir[1] * 200) * ly;
+    const limite = Math.max(boca, fundo);
+    for (const v of voando) if (v[0].voo.canhao === c && v[1] * lx + v[2] * ly <= limite) { desenharVoando(...v); jaDesenhadas.add(v[0]); }
+    // (as bolinhas da esteira que estão ENTRANDO: o canhão as desenha de novo
+    // dentro da abertura — pedido do usuário, 30/11: pareciam passar por baixo)
+    const dentro = (g, ok) => {
+      for (const [b, x0, y0, esc] of vivas) {
+        const alfa = ok(x0, y0);   // (false = não desenha; número = transparência)
+        if (!alfa) continue;
+        const x = x0 + bx * esc, y = y0 + by * esc, R = RAIO * esc;
+        g.globalAlpha = alfa === true ? 1 : alfa;
+        g.save(); g.translate(x, y); g.rotate(b.g || 0); g.drawImage(adesivoDaSkin(b.skin), -R, -R, R * 2, R * 2); g.restore();
+        g.drawImage(luzDaBolinha, x - R, y - R, R * 2, R * 2);
+      }
+      g.globalAlpha = 1;
+    };
+    if (deCostas) {
+      desenharCanhao(pincel, c, d, alto, disparo, "clarao");
+      desenharCanhao(pincel, c, d, alto, disparo, "corpo", false, dentro);
+    } else desenharCanhao(pincel, c, d, alto, disparo, null, false, dentro);
+  }
+  for (const v of voando) if (!jaDesenhadas.has(v[0])) desenharVoando(...v);
+  // CHOQUE NO AR: um clarão rápido onde as duas bateram
+  if (sim.choques) for (let k = sim.choques.length - 1; k >= 0; k--) {
+    const q = sim.choques[k], t = (sim.passos + fracao - q.passo) / 60;
+    if (t > 0.35) break;
+    const [ox, oy] = alto(RAIO + q.h), a = 1 - t / 0.35;
+    // (menor e bem mais fraco — pedido do usuário, 30/11)
+    ctx.globalAlpha = 0.3 * a; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(q.x + ox, q.y + oy, RAIO * (0.9 + t * 2.5), 0, Math.PI * 2); ctx.stroke();
+    ctx.globalAlpha = 1;
   }
   // CANHÃO: quem está voando (sobe e desce em arco; a sombra fica no chão)
-  for (const [b, x0, y0] of voando) {
-    const f = Math.max(0, Math.min(1, (sim.passos + fracao - b.voo.inicio) / Math.max(1, b.voo.fim - b.voo.inicio)));
-    const hh = b.voo.altura * 4 * f * (1 - f), [ox, oy] = alto(RAIO + hh);
+  function desenharVoando(b, x0, y0) {
+    // (a altura vem da física: o arco do canhão, o pulinho da parede ou a
+    // queda solta depois de um choque no ar)
+    const { h: hh, arco, f } = alturaNoAr(sim, b, fracao);
+    // (o tiro sai sempre do MEIO da boca — pedido do usuário, 30/11: o desenho
+    // desloca a bolinha para o eixo do canhão no começo e vai soltando até o pouso;
+    // a física não muda)
+    const cv = b.voo.canhao;
+    if (cv && b.voo.de) {
+      const s = (b.voo.de[0] - cv.de[0]) * -cv.dir[1] + (b.voo.de[1] - cv.de[1]) * cv.dir[0];
+      x0 -= -cv.dir[1] * s * (1 - f); y0 -= cv.dir[0] * s * (1 - f);
+    }
+    const [ox, oy] = alto(RAIO + hh);   // (o tiro sai da altura da boca)
     // (a sombra só aparece em cima da pista: no vão sem chão não há onde ela
     // cair — pedido do usuário, 28/11)
     if (emCimaDoPiso(sim, x0, y0)) {
-      ctx.globalAlpha = 0.5 * (1 - 0.6 * (hh / Math.max(1, b.voo.altura)));
+      ctx.globalAlpha = 0.5 * (1 - 0.6 * Math.min(1, hh / Math.max(1, b.voo.altura)));
       ctx.drawImage(sc.canvas, x0 + sc.x0, y0 + sc.y0, sc.w, sc.h);
       ctx.globalAlpha = 1;
     }
-    const escala = 1 + 0.35 * (hh / Math.max(1, b.voo.altura)), r = RAIO * escala;
+    const escala = 1 + 0.35 * (arco / Math.max(1, b.voo.altura)), r = RAIO * escala;
     ctx.save(); ctx.translate(x0 + ox, y0 + oy); ctx.rotate(b.g || 0);
     ctx.drawImage(adesivoDaSkin(b.skin), -r, -r, r * 2, r * 2);
     ctx.restore();
@@ -1171,12 +1243,66 @@ function caminhoArredondado(ctx, x, y, w, h, r) {
   ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
   ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
-function desenharTurbos(ctx, lista, agora, vis) {
+// O TURBO SÓ NO CHÃO (30/11, pedidos do usuário): cada turbo é pintado numa tela
+// à parte, recortado pelos pisos, com as PAREDES apagadas (não sobe nelas) e a
+// sombra da rampa (o "esmaecido" junto da parede) aplicada POR CIMA dele — a
+// mesma dos ladrilhos (TRACOS_DA_RAMPA), escurecendo só o que é turbo. Depois a
+// tela vai para o quadro. Sem tela (pincel cego), o jeito simples.
+let TELA_DO_TURBO = null;
+function desenharTurbos(ctx, lista, agora, vis, d) {
   for (const t of lista) {
     const [x, y] = t.origem, m = t.comprimento + t.largura;
     if (x + m < vis.x1 || x - m > vis.x2 || y + m < vis.y1 || y - m > vis.y2) continue;
-    const L = t.comprimento, W = t.largura, f = Math.max(4, Math.min(11, W * 0.12, L * 0.12)), r = Math.min(14, W * 0.2);
+    if (d && d.pisos && ctx.canvas && ctx.getTransform && turboNoChao(ctx, t, agora, d)) continue;
+    desenharUmTurbo(ctx, t, agora);
+  }
+}
+function turboNoChao(ctx, t, agora, d) {
+  const T = ctx.getTransform(), [x, y] = t.origem, m = t.comprimento + t.largura;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [px, py] of [[x - m, y - m], [x + m, y - m], [x + m, y + m], [x - m, y + m]]) {
+    const X = T.a * px + T.c * py + T.e, Y = T.b * px + T.d * py + T.f;
+    x0 = Math.min(x0, X); y0 = Math.min(y0, Y); x1 = Math.max(x1, X); y1 = Math.max(y1, Y);
+  }
+  x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0)); x1 = Math.min(ctx.canvas.width, Math.ceil(x1)); y1 = Math.min(ctx.canvas.height, Math.ceil(y1));
+  const w = x1 - x0, h = y1 - y0;
+  if (w <= 0 || h <= 0) return true;
+  if (w * h > 8e6) return false;
+  if (!TELA_DO_TURBO) TELA_DO_TURBO = document.createElement("canvas");
+  const tela = TELA_DO_TURBO;
+  if (tela.width < w || tela.height < h) { tela.width = Math.max(tela.width, w); tela.height = Math.max(tela.height, h); }
+  const g = tela.getContext("2d");
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, w, h);
+  g.setTransform(T.a, T.b, T.c, T.d, T.e - x0, T.f - y0);
+  const caixa = { x1: x - m - 60, y1: y - m - 60, x2: x + m + 60, y2: y + m + 60 };
+  // 1) o turbo, recortado pelo chão
+  g.save();
+  caminhoDosPisos(g, d.pisos.filter((_, i) => perto(caixa, d.caixasDosPisos[i].x1, d.caixasDosPisos[i].y1, d.caixasDosPisos[i].x2, d.caixasDosPisos[i].y2)));
+  g.clip();
+  desenharUmTurbo(g, t, agora);
+  g.restore();
+  const paredes = (d.pista.paredes || []).filter(([a1, b1, a2, b2]) => perto(caixa, a1, b1, a2, b2));
+  if (paredes.length) {
+    g.lineCap = "round"; g.lineJoin = "round";
+    // 2) a sombra da rampa por cima (só onde já tem turbo: "source-atop")
+    g.globalCompositeOperation = "source-atop";
+    for (const tr of TRACOS_DA_RAMPA) {
+      const escuro = 1 - (tr.cor[0] + tr.cor[1] + tr.cor[2]) / 765;
+      if (escuro <= 0.002) continue;
+      caminhoDasParedes(g, paredes); g.lineWidth = tr.largura; g.strokeStyle = `rgba(0, 0, 0, ${escuro.toFixed(3)})`; g.stroke();
+    }
+    // 3) as paredes apagadas (o turbo não sobe nelas)
+    g.globalCompositeOperation = "destination-out";
+    caminhoDasParedes(g, paredes); g.lineWidth = (d.visual.larguraParede || 18) + 1; g.strokeStyle = "#000"; g.stroke();
+    g.globalCompositeOperation = "source-over";
+  }
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(tela, 0, 0, w, h, x0, y0, w, h); ctx.restore();
+  return true;
+}
+function desenharUmTurbo(ctx, t, agora) {   // (save no começo, restore no fim)
+  {
     ctx.save();
+    const [x, y] = t.origem, L = t.comprimento, W = t.largura, f = Math.max(4, Math.min(11, W * 0.12, L * 0.12)), r = Math.min(14, W * 0.2);
     ctx.translate(x, y); ctx.rotate(t.angulo); ctx.translate(0, -W / 2);
     // a moldura (metal escuro, com um fio claro na beirada de cima e escuro na de baixo)
     ctx.beginPath(); caminhoArredondado(ctx, 0, 0, L, W, r);
@@ -1343,73 +1469,8 @@ function desenharRotor(ctx, r, d, fracao, alto, parte) {
 // lateral da parede, face de cima na cor da parede com o fio de acabamento,
 // anéis e boca na cor dos pinos e a culatra com o topo de um pino. Afina da
 // culatra até a boca. disparo: passos desde o último tiro (clarão curto)
-function desenharCanhao(ctx, c, d, alto, disparo) {
-  const p = d.paleta, a = Math.atan2(c.dir[1], c.dir[0]), R0 = (c.cano || 46) / 2 + 13, R1 = R0 + 14, H = Math.min(80, R0 * 1.2), COMPRIDO = 200;
-  const corpo = (g, folga = 0) => {
-    g.beginPath();
-    g.moveTo(-COMPRIDO, -R1 - folga); g.lineTo(0, -R0 - folga); g.lineTo(0, R0 + folga); g.lineTo(-COMPRIDO, R1 + folga); g.closePath();
-  };
-  const em = (ox, oy, f) => { ctx.save(); ctx.translate(c.de[0] + ox, c.de[1] + oy); ctx.rotate(a); f(); ctx.restore(); };
-  // a lateral (empilhada, mais escura embaixo)
-  ctx.lineJoin = "round";
-  for (let h = 0; h < H; h += 2) {
-    const [ox, oy] = alto(h), cor = css(misturar(p.paredeLado, p.paredeTopo, (h / H) * 0.35));
-    em(ox, oy, () => {
-      ctx.fillStyle = cor; ctx.strokeStyle = cor; ctx.lineWidth = 10;
-      corpo(ctx); ctx.fill(); ctx.stroke();
-      ctx.beginPath(); ctx.arc(-COMPRIDO, 0, R1 * 0.62, 0, Math.PI * 2); ctx.fill();
-      ctx.fillRect(-14, -R0 - 9, 20, 2 * R0 + 18);
-    });
-  }
-  const [ox, oy] = alto(H);
-  em(ox, oy, () => {
-    // a face de cima (com um degradê da luz) e o fio de acabamento
-    const g = ctx.createLinearGradient(0, -R1, 0, R1);
-    g.addColorStop(0, css(misturar(p.paredeTopo, BRANCO, 0.12))); g.addColorStop(1, css(misturar(p.paredeTopo, PRETO, 0.22)));
-    ctx.fillStyle = g; ctx.strokeStyle = g; ctx.lineWidth = 10;
-    corpo(ctx); ctx.fill(); ctx.stroke();
-    ctx.strokeStyle = css(p.paredeBorda, 0.55); ctx.lineWidth = 2.4;
-    corpo(ctx, -8); ctx.stroke();
-    // os anéis do cano (cor dos pinos)
-    ctx.fillStyle = css(p.posteMeio);
-    for (const x of [-150, -85]) { const r = R1 + ((R0 - R1) * (x + COMPRIDO)) / COMPRIDO; ctx.fillRect(x - 7, -r - 5, 14, 2 * r + 10); }
-    // a boca: o anel reforçado e o buraco escuro
-    ctx.fillStyle = css(p.posteTopo); ctx.beginPath(); ctx.roundRect(-14, -R0 - 9, 20, 2 * R0 + 18, 6); ctx.fill();
-  });
-  // A BOCA (28/11: em cima ela parecia "pintada"): o buraco fica na FRENTE do
-  // cano, no plano da face da frente (a largura do cano × a altura), com a
-  // borda clara e o fundo escuro. Só aparece se a frente estiver virada para
-  // a câmera (como as laterais das paredes)
-  const [lx, ly] = alto(1), frente = c.dir[0] * -lx + c.dir[1] * -ly > 0;
-  if (frente) {
-    const nx = -c.dir[1], ny = c.dir[0], [mx, my] = alto(H / 2);
-    const cx0 = c.de[0] + c.dir[0] * 6 + mx, cy0 = c.de[1] + c.dir[1] * 6 + my;
-    const plano = (rx, ry) => { ctx.save(); ctx.transform(nx * rx, ny * rx, lx * ry, ly * ry, cx0, cy0); };
-    plano(R0 + 6, H / 2 - 2);
-    ctx.fillStyle = css(misturar(p.posteTopo, PRETO, 0.12)); ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
-    plano(R0 * 0.62, H * 0.34);
-    const fundo = ctx.createRadialGradient(0.25, 0.2, 0.05, 0, 0, 1);
-    fundo.addColorStop(0, "#020203"); fundo.addColorStop(0.75, "#0d0f14"); fundo.addColorStop(1, css(misturar(p.paredeLado, PRETO, 0.45)));
-    ctx.fillStyle = fundo; ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
-  }
-  // a culatra: o topo de um pino grande
-  const [cx, cy] = [c.de[0] - c.dir[0] * COMPRIDO + ox, c.de[1] - c.dir[1] * COMPRIDO + oy], r = R1 * 0.62;
-  ctx.drawImage(topoDoPoste(d, r), cx - r - 1, cy - r - 1, (r + 1) * 2, (r + 1) * 2);
-  // o clarão do disparo (curto e pequeno)
-  if (disparo < 8) {
-    const f = 1 - disparo / 8, [fx, fy] = alto(H / 2);
-    em(fx, fy, () => {
-      const rr = 22 + 26 * (1 - f), brilho = ctx.createRadialGradient(18, 0, 1, 18, 0, rr);   // (na altura da boca)
-      brilho.addColorStop(0, `rgba(255, 250, 230, ${0.85 * f})`); brilho.addColorStop(0.5, `rgba(253, 224, 140, ${0.45 * f})`); brilho.addColorStop(1, "rgba(253, 224, 140, 0)");
-      ctx.fillStyle = brilho; ctx.beginPath(); ctx.arc(18, 0, rr, 0, Math.PI * 2); ctx.fill();
-    });
-  }
-}
-// O POUSO do canhão (refeito em 28/11, pedido do usuário): sem alvo nem
-// setas — um CHÃO GASTO, mais escuro, cheio de marquinhas, como se muitas
-// bolinhas já tivessem caído e batido ali (feito uma vez, com semente)
+// parte: "corpo" (tudo menos o clarão), "clarao" (só ele) ou nada = tudo
+// (o tiro do CANHÃO sai da altura da boca: o eixo dela (36) menos o raio da bolinha)
 function marcasDoPouso() {
   // (28/11: as marcas ficaram sujas demais; agora é uma marca BEM LEVE: o
   // chão um pouco mais escuro e gasto onde as bolinhas caem)
@@ -1489,20 +1550,38 @@ function caiPelaFrente(sim, q, v) {
   for (let s = 6; s <= 150; s += 12) if (emCimaDoPiso(sim, q.x + ux * s, q.y + uy * s)) return false;
   return true;
 }
-function desenharQuedas(d, ctx, sim, alto, frente) {
+// Onde está (no mundo, já com a altura) e quão visível está quem caiu: a
+// MESMA conta para o desenho da bolinha e para o NOME que acompanha a queda
+// (cima/corrida.js — pedido do usuário, 30/11). null = a queda já acabou.
+export function posicaoDaQueda(d, sim, q, fracao = 0) {
+  const t = Math.max(0, (sim.passos + fracao - q.passo) / 60);
+  if (t > DURACAO_DA_QUEDA) return null;
+  const v = d.visual, desce = 0.5 * 600 * t * t;  // px (a "gravidade" da queda, só no desenho)
+  const h = RAIO - desce, ox = -v.lateral * h, oy = -v.camera * h;
+  const anda = t * (1 - 0.2 * Math.min(1, t / DURACAO_DA_QUEDA)), x0 = q.ax ?? q.x, y0 = q.ay ?? q.y;
+  // (fica inteira no começo da queda e some no fim)
+  return { x: x0 + q.vx * anda + ox, y: y0 + q.vy * anda + oy, alfa: Math.max(0, Math.min(1, 1.6 * (1 - t / DURACAO_DA_QUEDA))) };
+}
+function desenharQuedas(d, ctx, sim, alto, frente, fracao = 0) {
   const v = d.visual;
   for (const q of sim.quedas) {
-    const t = (sim.passos - q.passo) / 60;
-    if (t > DURACAO_DA_QUEDA) continue;
+    // SEM TRAVADINHA (30/11, visto pelo usuário e medido): a queda continua de
+    // onde a bolinha estava DESENHADA (as vivas são desenhadas um passo atrás:
+    // ax → x), com a fração do passo e na mesma velocidade, freando aos poucos
+    // (antes: pulava 1 passo à frente, ficava parada até o passo seguinte e
+    // caía para 60% da velocidade de uma vez — a 144 Hz, quadros com 0 px)
+    if ((sim.passos + fracao - q.passo) / 60 > DURACAO_DA_QUEDA) continue;
     if (q.frente === undefined) q.frente = caiPelaFrente(sim, q, v);
     if (q.frente !== frente) continue;
-    const b = sim.bolinhas[q.id];
-    const desce = 0.5 * 600 * t * t;  // px (a "gravidade" da queda, só no desenho)
-    const [ox, oy] = alto(RAIO - desce);
-    const x = q.x + q.vx * t * 0.6 + ox, y = q.y + q.vy * t * 0.6 + oy;
-    // (fica inteira no começo da queda e some no fim)
-    ctx.globalAlpha = Math.max(0, Math.min(1, 1.6 * (1 - t / DURACAO_DA_QUEDA)));
-    ctx.drawImage(adesivoDaSkin(b.skin), x - RAIO, y - RAIO, RAIO * 2, RAIO * 2);
+    const b = sim.bolinhas[q.id], p = posicaoDaQueda(d, sim, q, fracao);
+    if (!p) continue;
+    const { x, y } = p;
+    ctx.globalAlpha = p.alfa;
+    // (no giro em que estava — pedido do usuário, 30/11: caía "de pé", na
+    // posição original da skin; a luz fica parada por cima, como nas vivas)
+    ctx.save(); ctx.translate(x, y); if (v.giro === "motor") ctx.rotate(b.g || 0);
+    ctx.drawImage(adesivoDaSkin(b.skin), -RAIO, -RAIO, RAIO * 2, RAIO * 2);
+    ctx.restore();
     ctx.drawImage(luzDaBolinha, x - RAIO, y - RAIO, RAIO * 2, RAIO * 2);
     ctx.globalAlpha = 1;
   }
@@ -1670,10 +1749,7 @@ function desenharMiniatura(g, p, paleta, z) {
     g.strokeStyle = "rgba(251, 191, 36, 0.9)"; g.lineWidth = Math.max(6, 2 / z); g.setLineDash([24, 18]);
     const L = c.velocidade * 30 * c.duracao;
     g.beginPath(); g.moveTo(...c.de); g.lineTo(c.de[0] + c.dir[0] * L, c.de[1] + c.dir[1] * L); g.stroke(); g.setLineDash([]);
-    g.save(); g.translate(...c.de); g.rotate(Math.atan2(c.dir[1], c.dir[0]));
-    const r0 = (c.cano || 46) / 2 + 13, r1 = r0 + 14;
-    g.fillStyle = css(paleta.paredeTopo); g.beginPath(); g.moveTo(-200, -r1); g.lineTo(0, -r0); g.lineTo(0, r0); g.lineTo(-200, r1); g.closePath(); g.fill();
-    g.restore();
+    desenharCanhaoDeCima(g, c, paleta);
     g.fillStyle = "rgba(0, 0, 0, 0.35)"; g.beginPath(); g.arc(c.de[0] + c.dir[0] * L, c.de[1] + c.dir[1] * L, 90, 0, Math.PI * 2); g.fill();
   }
   // FUNIL 3D na miniatura: a bacia escurecendo, o buraco e o cano (tracejado)
@@ -1688,3 +1764,252 @@ function desenharMiniatura(g, p, paleta, z) {
     g.restore();
   }
 }
+
+// O CANHÃO (o LANÇADOR, refeito em 30/11 com o usuário, depois de várias rodadas na
+// prévia): base de parede a parede (traseira com a PORTA DE CARREGAMENTO por onde a
+// esteira entra + carreta baixa), uma TORRE de disparo larga e curta em cima da
+// frente (traseira inclinada, quinas chanfradas, fios azul-claros) e a boca em
+// retângulo de cantos arredondados. Cores do tema: corpo no azul do chão, acabamento
+// no topo da parede, fios na borda da parede. As paredes da esteira entram na
+// traseira por rampas baixas. Só desenho: a boca (c.de), a direção e o tiro são os
+// mesmos da física. Recusados pelo usuário: rodas, anéis em relevo, faixas no cano,
+// cano comprido com boca redonda, portinhola com dobradiças.
+// (SUAVIZAR — pedido do usuário, 30/11: o corpo é desenhado numa tela 2× maior e
+// reduzido com boa qualidade; tira os degraus das bordas sem borrar. Telas que já
+// têm 2× de densidade não precisam)
+let TELA_DO_CANHAO = null;
+// onde fica a traseira (a porta) do canhão, ao longo da direção dele (o mesmo XT de desenharCanhao)
+const traseiraDoCanhao = (c) => -200 - ((c.cano || 46) / 2 + 13 + 14) * 0.62;
+function superAmostrar(ctx, c, desenhar) {
+  if ((globalThis.devicePixelRatio || 1) >= 1.75 || !ctx.canvas || !ctx.getTransform) return false;
+  // (canhão pequeno na tela = sem suavizar: o serrilhado não aparece e economiza
+  // ~1 ms por quadro com a pista toda na tela — medido em 30/11)
+  { const T0 = ctx.getTransform(); if (Math.hypot(T0.a, T0.b) < 0.8) return false; }
+  const T = ctx.getTransform(), F = 2, R = 270, cx = c.de[0] - c.dir[0] * 120, cy = c.de[1] - c.dir[1] * 120;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [px, py] of [[cx - R, cy - R], [cx + R, cy - R], [cx + R, cy + R], [cx - R, cy + R]]) {
+    const X = T.a * px + T.c * py + T.e, Y = T.b * px + T.d * py + T.f;
+    x0 = Math.min(x0, X); y0 = Math.min(y0, Y); x1 = Math.max(x1, X); y1 = Math.max(y1, Y);
+  }
+  x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0));
+  x1 = Math.min(ctx.canvas.width, Math.ceil(x1)); y1 = Math.min(ctx.canvas.height, Math.ceil(y1));
+  const w = x1 - x0, h = y1 - y0;
+  if (w <= 0 || h <= 0) return true;
+  if (w * h * F * F > 9e6) return false;
+  if (!TELA_DO_CANHAO) TELA_DO_CANHAO = document.createElement("canvas");
+  const tela = TELA_DO_CANHAO;
+  if (tela.width < w * F || tela.height < h * F) { tela.width = Math.max(tela.width, w * F); tela.height = Math.max(tela.height, h * F); }
+  const g = tela.getContext("2d");
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, w * F, h * F);
+  g.setTransform(T.a * F, T.b * F, T.c * F, T.d * F, (T.e - x0) * F, (T.f - y0) * F);
+  desenhar(g);
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(tela, 0, 0, w * F, h * F, x0, y0, w, h); ctx.restore();
+  return true;
+}
+function desenharCanhao(ctx, c, d, alto, disparo, parte = null, jaAmostrado = false, dentro = null) {
+  if (parte !== "clarao" && !jaAmostrado && superAmostrar(ctx, c, (g) => desenharCanhao(g, c, d, alto, disparo, "corpo", true, dentro))) {
+    if (parte !== "corpo") desenharCanhao(ctx, c, d, alto, disparo, "clarao");
+    return;
+  }
+  const p = d.paleta, a = Math.atan2(c.dir[1], c.dir[0]), R0 = (c.cano || 46) / 2 + 13, R1 = R0 + 14, COMPRIDO = 200;
+  const rcap = R1 * 0.62, XT = -COMPRIDO - rcap, XB = -COMPRIDO * 0.75;   // (o fundo da traseira e onde ela acaba)
+  const zc = 36, Hb = 50, Hc = 10;             // (o eixo do cano, os raios, as alturas)
+  const em = (ox, oy, f) => { ctx.save(); ctx.translate(c.de[0] + ox, c.de[1] + oy); ctx.rotate(a); f(); ctx.restore(); };
+  const [lx, ly] = alto(1), nx = -c.dir[1], ny = c.dir[0];
+  const n1 = Math.hypot(lx, ly) || 1, ux = lx / n1, uy = ly / n1;   // ("para cima" na tela)
+  const deFrente = c.dir[0] * -lx + c.dir[1] * -ly > 0;              // (a boca virada para a câmera)
+  const H = zc * 2;
+  if (parte === "clarao") { desenharClarao(); return; }
+
+  // até as paredes da pista dos dois lados (medido uma vez por canhão)
+  if (!c.ateAsParedes2) {
+    const ate = (x) => [1, -1].map((s) => {
+      const px = c.de[0] + c.dir[0] * x, py = c.de[1] + c.dir[1] * x, rx = nx * s, ry = ny * s;
+      let melhor = 400;
+      for (const [x1, y1, x2, y2] of d.pista.paredes) {
+        const ex = x2 - x1, ey = y2 - y1, den = rx * ey - ry * ex;
+        if (Math.abs(den) < 1e-9) continue;
+        const tt = ((x1 - px) * ey - (y1 - py) * ex) / den, u2 = ((x1 - px) * ry - (y1 - py) * rx) / den;
+        if (tt > 5 && u2 >= 0 && u2 <= 1 && tt < melhor) melhor = tt;
+      }
+      return melhor < 400 ? melhor : R1;
+    });
+    c.ateAsParedes2 = { fundo: ate(XT), meio: ate(XB), boca: ate(-4) };
+  }
+  const cobre = (d.visual.larguraParede || 18) / 2 + 3, P = c.ateAsParedes2;
+
+  // ---- a sombra no chão (esmaecida) ----
+  {
+    const cx = (XT + 6) / 2, comp = (6 - XT) / 2 + 20, larg = Math.max(P.meio[0], P.meio[1]) + 10;
+    ctx.save(); ctx.translate(c.de[0] + c.dir[0] * cx, c.de[1] + c.dir[1] * cx); ctx.rotate(a); ctx.scale(1, larg / comp);
+    const s = ctx.createRadialGradient(0, 0, 0, 0, 0, comp);
+    s.addColorStop(0, "rgba(0,0,0,0.12)"); s.addColorStop(0.7, "rgba(0,0,0,0.05)"); s.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = s; ctx.beginPath(); ctx.arc(0, 0, comp, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  }
+
+  // ---- as cores ----
+  const ferroBaixo = misturar(p.chao, PRETO, 0.4), ferroAlto = misturar(p.chao, BRANCO, 0.22);
+  const metal = (t) => css(misturar(ferroBaixo, ferroAlto, Math.pow(Math.max(0, Math.min(1, t)), 1.1)));
+  const escuro = (t) => css(misturar(misturar(p.paredeBorda, PRETO, 0.5), p.paredeBorda, t));
+  const anel = (t) => css(misturar(misturar(p.paredeTopo, p.paredeBorda, 0.75), p.paredeTopo, Math.max(0, Math.min(1, t))));
+  const fio = (k = 0) => css(misturar(p.paredeBorda, BRANCO, k));
+
+  // ---- O LANÇADOR (30/11, pedido do usuário: compacto, largo e blindado, sem cano comprido) ----
+  // duas peças empilhadas fatia por fatia (de baixo para cima: uma cobre a outra certo):
+  // a BASE, de parede a parede, da porta até a frente, com a quina de cima chanfrada;
+  // e a TORRE de disparo em cima da frente: larga, traseira inclinada, frente um pouco
+  // recuada no alto e as quinas de cima chanfradas (corte octogonal)
+  // a BASE (a mesma de antes — pedido do usuário, 30/11: "pode usar a base atual,
+  // só mudar o canhão"): carreta baixa e traseira de parede a parede com a porta
+  const carreta = (g) => { g.beginPath(); g.moveTo(XB - 10, P.meio[0] + cobre); g.lineTo(6, P.boca[0] + cobre); g.lineTo(6, -P.boca[1] - cobre); g.lineTo(XB - 10, -P.meio[1] - cobre); g.closePath(); };
+  const traseira = (g, h) => {
+    const RR = 20, dz = Math.max(0, h - (Hb - RR)), chanfro = RR - Math.sqrt(Math.max(0, RR * RR - dz * dz));
+    const fe = P.fundo[0] + cobre - chanfro, fd = P.fundo[1] + cobre - chanfro, me = P.meio[0] + cobre - chanfro, md = P.meio[1] + cobre - chanfro;
+    g.beginPath(); g.moveTo(XT + chanfro * 0.6, fe); g.lineTo(XB - chanfro * 0.6, me); g.lineTo(XB - chanfro * 0.6, -md); g.lineTo(XT + chanfro * 0.6, -fd); g.closePath();
+  };
+  const HL = 70, CL = 18, WL = 72, XL = -150;
+  const frenteDaTorre = (h) => 2 - 12 * (h / HL);
+  const torre = (g, h) => {
+    const ch = Math.max(0, h - (HL - CL)), w = WL - ch, xr = XL + 56 * (h / HL) + ch * 0.4, xf = frenteDaTorre(h) - ch * 0.4;
+    g.beginPath(); g.roundRect(xr, -w, xf - xr, 2 * w, 4);
+  };
+  // DE LONGE, MENOS CAMADAS (30/11, pedido do usuário): o passo das fatias cresce
+  // quando o canhão fica pequeno na tela (até 8 px); é decidido a cada quadro, então
+  // ao aproximar ele volta inteiro no quadro seguinte (nada fica guardado)
+  const escala = ctx.getTransform ? Math.hypot(ctx.getTransform().a, ctx.getTransform().b) : 1;
+  const passoH = escala >= 0.8 ? 1 : escala >= 0.4 ? 2 : escala >= 0.2 ? 4 : 8;
+  const alturas = new Set([Hb, HL - CL, HL]);
+  for (let h = 0; h <= HL; h += passoH) alturas.add(h);
+  if (deFrente) encaixes();
+  for (const h of [...alturas].sort((x, y) => x - y)) {
+    const [ox, oy] = alto(h);
+    em(ox, oy, () => {
+      if (h <= Hc) { ctx.fillStyle = escuro(0.35 + (h / Hc) * 0.4); carreta(ctx); ctx.fill(); }
+      if (h <= Hb) { ctx.fillStyle = metal(h / Hb); traseira(ctx, h); ctx.fill(); }
+      ctx.fillStyle = css(misturar(misturar(ferroBaixo, ferroAlto, 0.2 + 0.8 * (h / HL)), BRANCO, 0.04)); torre(ctx, h); ctx.fill();
+      if (h === HL - CL) { ctx.strokeStyle = fio(0.25); ctx.lineWidth = 1.6; ctx.stroke(); }
+      if (h === HL) { ctx.strokeStyle = fio(0.45); ctx.lineWidth = 1.4; ctx.stroke(); }
+    });
+  }
+  const plano = (cx, cy, ex, ey, fx, fy) => { ctx.save(); ctx.transform(ex, ey, fx, fy, cx, cy); };
+
+  // ---- a BOCA DE DISPARO na frente da torre (quando ela está virada para a câmera):
+  // retângulo de cantos arredondados, moldura azul-clara discreta, interior escuro ----
+  if (deFrente) {
+    const k = 12 / HL, xf = frenteDaTorre(zc) + 0.6;
+    plano(c.de[0] + c.dir[0] * xf + lx * zc, c.de[1] + c.dir[1] * xf + ly * zc, nx, ny, lx - c.dir[0] * k, ly - c.dir[1] * k);
+    ctx.strokeStyle = fio(0.2); ctx.lineWidth = 2.5; ctx.beginPath(); ctx.roundRect(-34, -23, 68, 46, 12); ctx.stroke();
+    const fb = ctx.createLinearGradient(0, 19, 0, -19);
+    fb.addColorStop(0, css(misturar(p.chao, PRETO, 0.93))); fb.addColorStop(0.6, css(misturar(p.chao, PRETO, 0.82))); fb.addColorStop(1, css(misturar(p.chao, PRETO, 0.62)));
+    ctx.fillStyle = fb; ctx.beginPath(); ctx.roundRect(-29, -19, 58, 38, 9); ctx.fill();
+    ctx.restore();
+  }
+
+  // ---- a PORTA DE CARREGAMENTO atrás (quando a traseira está virada para a câmera) ----
+  if (!deFrente) {
+    const fx = c.de[0] + c.dir[0] * (XT - 1), fy = c.de[1] + c.dir[1] * (XT - 1);
+    const pt = (s, h, recuo = 0) => { const [ox, oy] = alto(h); return [fx + nx * s + ox - c.dir[0] * recuo, fy + ny * s + oy - c.dir[1] * recuo]; };
+    const quad = (A, B, C, D) => { ctx.beginPath(); ctx.moveTo(...A); ctx.lineTo(...B); ctx.lineTo(...C); ctx.lineTo(...D); ctx.closePath(); };
+    const le = P.fundo[0] - (d.visual.larguraParede || 18) / 2, ld = P.fundo[1] - (d.visual.larguraParede || 18) / 2, alt = 30, b = 9;
+    const azul = (k) => css(misturar(p.chao, PRETO, k));
+    const grad = (A, B, paradas) => { const g = ctx.createLinearGradient(A[0], A[1], B[0], B[1]); for (const [o, cor] of paradas) g.addColorStop(o, cor); return g; };
+    const s0 = -ld + b, s1 = le - b, fundo = 70;
+    // a sombra de contato no chão da esteira, logo antes da porta
+    quad(pt(-ld, 0), pt(le, 0), pt(le, 0, 22), pt(-ld, 0, 22));
+    ctx.fillStyle = grad(pt(0, 0), pt(0, 0, 22), [[0, "rgba(0,0,0,0.3)"], [1, "rgba(0,0,0,0)"]]); ctx.fill();
+    // a MOLDURA: chapa branca em volta da abertura, com fio azul-claro em cima
+    quad(pt(-ld, 0), pt(-ld, alt + b), pt(le, alt + b), pt(le, 0));
+    ctx.fillStyle = grad(pt(0, 0), pt(0, alt + b), [[0, anel(0.35)], [1, anel(1)]]); ctx.fill();
+    quad(pt(-ld, alt + b - 3), pt(-ld, alt + b), pt(le, alt + b), pt(le, alt + b - 3)); ctx.fillStyle = fio(0.25); ctx.fill();
+    // O INTERIOR visto pela abertura (recortado por ela): superfícies de verdade, em perspectiva
+    ctx.save();
+    quad(pt(s0, 0), pt(s0, alt), pt(s1, alt), pt(s1, 0)); ctx.clip();
+    ctx.fillStyle = azul(0.82); ctx.fill();
+    quad(pt(s0 - 40, 0, -fundo), pt(s0 - 40, alt + 40, -fundo), pt(s1 + 40, alt + 40, -fundo), pt(s1 + 40, 0, -fundo)); ctx.fillStyle = azul(0.85); ctx.fill();
+    quad(pt(s0, 0), pt(s1, 0), pt(s1, 0, -fundo), pt(s0, 0, -fundo));
+    ctx.fillStyle = grad(pt(0, 0), pt(0, 0, -fundo), [[0, azul(0.45)], [0.45, azul(0.75)], [1, azul(0.9)]]); ctx.fill();
+    for (const s of [s0, s1]) {
+      quad(pt(s, 0), pt(s, alt), pt(s, alt, -fundo), pt(s, 0, -fundo));
+      ctx.fillStyle = grad(pt(s, alt / 2), pt(s, alt / 2, -fundo), [[0, azul(0.45)], [1, azul(0.88)]]); ctx.fill();
+    }
+    // as bolinhas que já entraram: dentro do túnel, sumindo no escuro
+    const local = (x, y) => [(x - c.de[0]) * c.dir[0] + (y - c.de[1]) * c.dir[1], (x - c.de[0]) * nx + (y - c.de[1]) * ny];
+    // o FADE OUT de quem entra (pedido do usuário, 30/11: com metade da bolinha
+    // já para dentro ela tem de estar sumindo): começa com o centro na moldura e
+    // termina ~1 bolinha e meia depois — o mesmo nas duas camadas (porta e dentro)
+    const sumindo = (u) => { const f = 1 - Math.max(0, u - XT) / (RAIO * 3); return f > 0.02 ? Math.min(1, f) : false; };
+    if (dentro) {
+      dentro(ctx, (x, y) => { const [u, v] = local(x, y); if (!(u >= XT + RAIO + 2 && u < XT + fundo && v > -ld && v < le)) return false;
+        return sumindo(u); });
+      const esc = css(misturar(p.chao, PRETO, 0.85), 0), meio = css(misturar(p.chao, PRETO, 0.85), 0.3), tudo = css(misturar(p.chao, PRETO, 0.85), 0.95);
+      quad(pt(s0, 0), pt(s0, alt), pt(s1, alt), pt(s1, 0));
+      ctx.fillStyle = grad(pt(0, 0, 0), pt(0, 0, -fundo * 0.7), [[0, esc], [0.35, meio], [1, tudo]]); ctx.fill();
+    }
+    quad(pt(s0, 0), pt(s0, alt), pt(s1, alt), pt(s1, 0));
+    ctx.fillStyle = grad(pt(0, alt), pt(0, alt * 0.35), [[0, "rgba(0,0,0,0.6)"], [1, "rgba(0,0,0,0)"]]); ctx.fill();
+    ctx.restore();
+    // a ESPESSURA da moldura: chanfro claro embaixo e fio azul-claro em volta
+    const ch = 5;
+    quad(pt(s0, 0), pt(s1, 0), pt(s1 - ch, 0, -ch), pt(s0 + ch, 0, -ch)); ctx.fillStyle = fio(0.35); ctx.fill();
+    ctx.strokeStyle = fio(0); ctx.lineWidth = 2.5; quad(pt(s0, 0), pt(s0, alt), pt(s1, alt), pt(s1, 0)); ctx.stroke();
+    // as que estão bem na porta (ainda do lado de fora): por cima da moldura
+    // (recortadas abaixo da borda de cima da porta: o que passa dela já está lá dentro.
+    // Só troca para "dentro" quando a bolinha INTEIRA passou da moldura — antes ela
+    // aparecia atrás da borda de baixo ainda na porta, visto pelo usuário em 30/11)
+    if (dentro) {
+      ctx.save(); quad(pt(-ld - 40, alt), pt(le + 40, alt), pt(le + 40, -300), pt(-ld - 40, -300)); ctx.clip();
+      dentro(ctx, (x, y) => { const [u] = local(x, y); return u > XT - 14 && u < XT + RAIO + 2 && sumindo(u); });
+      ctx.restore();
+    }
+  }
+
+  if (!deFrente) encaixes();
+  // OS ENCAIXES: onde cada parede da esteira termina, um bloquinho branco (lado azul-claro)
+  // um pouco mais alto que a parede, colado na traseira — a parede "entra" no canhão
+  function encaixes() {
+    const larg = (d.visual.larguraParede || 18), comp = 28, hE = 9;
+    for (const [lado, dist] of [[1, P.fundo[0]], [-1, P.fundo[1]]]) {
+      for (let h = 0; h <= hE; h += passoH === 1 ? 0.5 : passoH) {
+        const [ox, oy] = alto(h), k = h / hE, x0 = XT - comp * (1 - k) - 1;
+        em(ox, oy, () => {
+          ctx.fillStyle = css(misturar(misturar(p.paredeTopo, p.paredeBorda, 0.6), p.paredeTopo, k));
+          ctx.beginPath(); ctx.roundRect(x0, lado * dist - larg / 2, XT + 1 - x0, larg, Math.min(larg / 2, 4)); ctx.fill();
+        });
+      }
+    }
+  }
+  if (parte !== "corpo") desenharClarao();
+  // o clarão do disparo, na boca (na altura do eixo do cano)
+  function desenharClarao() {
+    if (!(disparo < 8)) return;
+    const f = 1 - disparo / 8, [fx2, fy2] = alto(zc);
+    em(fx2, fy2, () => {
+      const rr = 22 + 26 * (1 - f), brilho = ctx.createRadialGradient(18, 0, 1, 18, 0, rr);
+      brilho.addColorStop(0, `rgba(255, 250, 230, ${0.85 * f})`); brilho.addColorStop(0.5, `rgba(253, 224, 140, ${0.45 * f})`); brilho.addColorStop(1, "rgba(253, 224, 140, 0)");
+      ctx.fillStyle = brilho; ctx.beginPath(); ctx.arc(18, 0, rr, 0, Math.PI * 2); ctx.fill();
+    });
+  }
+}
+
+// O CANHÃO VISTO DE CIMA (miniaturas, editor e TESTE simples): o mesmo modelo do 3D,
+// achatado — traseira larga com a porta de carregamento, cano afinando com 2 anéis
+// e a boca reforçada; azul do chão, acabamento branco e fios azul-claros
+export function desenharCanhaoDeCima(g, c, paleta) {
+  const XT = -237, XB = -150, W = 92;
+  const azul = (k) => css(misturar(paleta.chao, PRETO, k)), branco = css(paleta.paredeTopo), fio = css(paleta.paredeBorda);
+  g.save(); g.translate(...c.de); g.rotate(Math.atan2(c.dir[1], c.dir[0]));
+  // a traseira (de parede a parede)
+  g.fillStyle = azul(0.3); g.beginPath(); g.roundRect(XB - 20, -W, 26 - XB, 2 * W, 10); g.fill();
+  g.fillStyle = azul(0.15); g.strokeStyle = fio; g.lineWidth = 6;
+  g.beginPath(); g.roundRect(XT, -W, XB - XT, 2 * W, 16); g.fill(); g.stroke();
+  // a porta de carregamento atrás: moldura branca e o interior escuro
+  g.fillStyle = branco; g.beginPath(); g.roundRect(XT, -W + 12, 16, 2 * W - 24, 4); g.fill();
+  g.fillStyle = azul(0.75); g.fillRect(XT + 4, -W + 22, 26, 2 * W - 44);
+  // a TORRE de disparo (larga e curta): o topo, a faixa do chanfro e o fio azul-claro
+  g.fillStyle = azul(0.1); g.beginPath(); g.roundRect(-150, -72, 152, 144, 6); g.fill();
+  g.fillStyle = css(misturar(paleta.chao, BRANCO, 0.12)); g.beginPath(); g.roundRect(-120, -54, 108, 108, 5); g.fill();
+  g.strokeStyle = fio; g.lineWidth = 4; g.stroke();
+  g.restore();
+}
+

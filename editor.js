@@ -25,10 +25,11 @@
 //  - Pista nova começa VAZIA (28/11); blocos novos vêm com o giro padrão (30°).
 // As pistas ficam no PROGRAMA (pistas_personalizadas.json, com modo "cima").
 
-import { BLOCOS, GIRO_PADRAO, GRUPOS, TEMA_DE_CIMA, blocoNovo, conexoesDoBloco, dentroDoPoligono, emSequencia, encadear, encaixar,
+import { BLOCOS, GIRO_PADRAO, GRUPOS, degrauDe, quantosDegraus, valorDoDegrau, TEMA_DE_CIMA, blocoNovo, conexoesDoBloco, dentroDoPoligono, emSequencia, encadear, encaixar,
          geometriaDoBloco, montarPista, normalizarGiro, parametrosDoBloco, transformacao } from "./blocos.js";
-import { desenharFunilSimples, desenharPistaPequena, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
+import { desenharCanhaoDeCima, desenharFunilSimples, desenharPistaPequena, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
 import { TEMAS } from "./temas.js";
+import { direcoesDaPista } from "./fisica.js";
 import { VERSAO_DO_JOGO } from "./versao.js";
 
 const $ = (id) => document.getElementById(id);
@@ -47,6 +48,8 @@ function elemento(tag, classe, texto) {
   if (texto !== undefined) e.textContent = texto;  // textContent: texto nunca vira código
   return e;
 }
+// Singular ou plural pelo número (sem "(s)": pedido do usuário, 30/11)
+const contar = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 function botao(rotulo, nomeDoIcone, classe, aoClicar) {
   const b = elemento("button", classe);
   if (nomeDoIcone) b.append(icone(nomeDoIcone));
@@ -145,13 +148,16 @@ export function abrirEditor(opcoes) {
     $("ed-voltar-selecao").hidden = true;   // (não há seleção de pistas)
     $("ed-versao").hidden = true;           // (a versão fica embaixo, com o FELPS: uma vez só)
     $("ed-sair").lastChild.textContent = "Início";   // (não há "Minhas pistas": nada fica salvo)
+    $("ed-sair").setAttribute("aria-label", "Início");
     $("ed-salvar").lastChild.textContent = "Gerar código";
+    $("ed-nome").hidden = true;   // (o nome é pedido no Gerar código: pedido do usuário, 30/11)
     $("ed-salvar").title = "Gera o código da pista (Ctrl+S): copie e guarde; nada fica salvo aqui";
-    $("ed-autor-campo").hidden = false;
+    // (o nome do autor é pedido no "Gerar código", junto com o nome da pista:
+    // pedido do usuário, 30/11 — o campo da barra fica escondido)
     $("ed-nao-salvo").textContent = "código não gerado";
   }
   aberto = true;
-  dpr = window.devicePixelRatio || 1;
+  dpr = Math.min(2, window.devicePixelRatio || 1);   // (no máximo 2x: desempenho no celular)
   $("ed-versao").textContent = `v${VERSAO_DO_JOGO}`;
   $("editor").hidden = false;
   mostrarLista();
@@ -193,7 +199,7 @@ function cartaoDaPista(p, oficial) {
     : p.comunidade ? `por ${p.autor} · ${p.blocos.length} blocos · comunidade` : `${p.blocos.length} blocos · alterada em ${p.alterada || "?"}`);
   const estado = elemento("div", a.ok ? "ed-cartao-ok" : "ed-cartao-erro");
   estado.append(icone(a.ok ? "circle-check" : "alert-triangle"),
-                document.createTextNode(a.ok ? (oficial ? " Oficial (não muda pelo editor)" : " Pronta para correr") : ` ${a.erros.length} problema(s): abra para consertar`));
+                document.createTextNode(a.ok ? (oficial ? " Oficial (não muda pelo editor)" : " Pronta para correr") : ` ${contar(a.erros.length, "problema", "problemas")}: abra para consertar`));
   const acoes = elemento("div", "ed-cartao-acoes");
   if (!oficial) {
     const editar = botao("Editar", "pencil", "", () => editarPista(p));
@@ -252,7 +258,7 @@ function abrirDefinicao(def) {
 }
 function novaPista() {
   // VAZIA (pedido do usuário, 28/11): o COMEÇO e o FINAL vêm da barra de baixo
-  rascunho = { id: null, nome: "Pista nova", tema: TEMA_DE_CIMA, blocos: [] };
+  rascunho = { id: null, nome: "", tema: TEMA_DE_CIMA, blocos: [] };   // (sem nome: pedido do usuário, 30/11)
   salvoComo = "";
   abrirConstrucao();
 }
@@ -268,6 +274,7 @@ function abrirConstrucao() {
   historico = []; refeitos = []; fotoAtual = null;
   $("ed-nome").value = rascunho.nome;
   if (EXTERNO) $("ed-autor-campo").value = rascunho.autor || "";
+  prepararEngrenagem();
   // pista da comunidade: nome e autor fixos; blocos travados até destravar
   travada = !!rascunho.comunidade;
   $("ed-nome").readOnly = !!rascunho.comunidade;
@@ -300,7 +307,7 @@ $("ed-destravar").addEventListener("click", () => {
 });
 function sairDaConstrucao() {
   fecharTemas();
-  if (mudou() && !confirmar($("ed-sair"), "Sair sem salvar?")) return;
+  if (mudou() && !confirmar($("ed-sair"), EXTERNO ? "Sair sem gerar o código?" : "Sair sem salvar?")) return;
   rascunho = null;
   mostrarLista();
   buscarLista();
@@ -339,7 +346,7 @@ async function salvar() {
   $("ed-nome").value = rascunho.nome;
   if (!rascunho.nome) { recado("Dê um nome para a pista.", "erro"); $("ed-nome").focus(); return; }
   reanalisar();
-  if (!analise.ok) { recado(`Não dá para salvar: ${analise.erros.length} problema(s): clique na situação, em cima, para ver.`, "erro"); marcados.clear(); mostrarPainel(); return; }
+  if (!analise.ok) { recado(`Não dá para salvar: ${contar(analise.erros.length, "problema", "problemas")}: clique na situação, em cima, para ver.`, "erro"); marcados.clear(); mostrarPainel(); return; }
   $("ed-salvar").disabled = true;
   const r = await enviar({ acao: "salvar", pista: { id: rascunho.id, nome: rascunho.nome, tema: rascunho.tema, modo: "cima", blocos: rascunho.blocos } });
   $("ed-salvar").disabled = false;
@@ -355,18 +362,22 @@ async function salvar() {
 
 // (editor externo) "Gerar código": o externo.js mostra o código para copiar
 // e guardar; aqui só confere o que dá para conferir antes
+// (30/11, pedido do usuário: o nome da pista e o do autor são pedidos numa
+// janela no meio da tela ao clicar em Gerar código; OK = gera)
 function gerarCodigo() {
   rascunho.nome = $("ed-nome").value.replace(/\s+/g, " ").trim();
-  rascunho.autor = $("ed-autor-campo").value.replace(/\s+/g, " ").trim();
-  $("ed-nome").value = rascunho.nome; $("ed-autor-campo").value = rascunho.autor;
-  if (!rascunho.nome) { recado("Dê um nome para a pista.", "erro"); $("ed-nome").focus(); return; }
-  if (!rascunho.autor) { recado("Escreva o seu nome no campo do autor.", "erro"); $("ed-autor-campo").focus(); return; }
+  $("ed-nome").value = rascunho.nome;
   reanalisar();
-  if (!analise.ok) { recado(`Ainda não dá: ${analise.erros.length} problema(s): clique na situação, em cima, para ver.`, "erro"); marcados.clear(); mostrarPainel(); return; }
-  const erro = opcoesExternas.aoGerarCodigo({ nome: rascunho.nome, tema: rascunho.tema, modo: "cima", blocos: rascunho.blocos }, rascunho.autor);
-  if (erro) { recado(erro, "erro"); return; }
-  salvoComo = foto();
-  mostrarSituacao();
+  if (!analise.ok) { recado(`Ainda não dá: ${contar(analise.erros.length, "problema", "problemas")}: clique na situação, em cima, para ver.`, "erro"); marcados.clear(); mostrarPainel(); return; }
+  opcoesExternas.aoPedirNomes({ nome: rascunho.nome, autor: rascunho.autor || "" }, (nome, autor) => {
+    const erro = opcoesExternas.aoGerarCodigo({ nome, tema: rascunho.tema, modo: "cima", blocos: rascunho.blocos }, autor);
+    if (erro) return erro;   // (a janela mostra e continua aberta)
+    rascunho.nome = nome; rascunho.autor = autor;
+    $("ed-nome").value = nome; $("ed-autor-campo").value = autor;
+    salvoComo = foto();
+    mostrarSituacao();
+    return null;
+  });
 }
 // (editor externo) há mudança sem código gerado? (aviso ao fechar a página)
 export const temMudancaSemCodigo = () => !!(rascunho && mudou());
@@ -469,10 +480,12 @@ function mostrarSituacao() {
   if (!rascunho || !analise) return;
   const s = $("ed-situacao");
   s.replaceChildren();
-  s.className = analise.ok ? "ok" : "erro";
-  s.append(icone(analise.ok ? "circle-check" : "alert-triangle"));
-  const avisos = analise.avisos.filter((a) => !a.livre).length, soltas = analise.avisos.filter((a) => a.livre).length;
-  s.append(document.createTextNode(analise.ok ? " Pronta" + (avisos ? ` · ${avisos} aviso(s)` : "") + (soltas ? ` · ${soltas} solta(s)` : "") : ` ${analise.erros.length} problema(s)`));
+  // (as conexões soltas não contam nem aparecem: peça solta pode — pedido do
+  // usuário, 30/11. Pronta com aviso = AMARELO com "!"; com problema, vermelho)
+  const avisos = analise.avisos.filter((a) => !a.livre).length;
+  s.className = !analise.ok ? "erro" : avisos ? "aviso" : "ok";
+  s.append(icone(!analise.ok ? "alert-triangle" : avisos ? "alert-circle" : "circle-check"));
+  s.append(document.createTextNode(analise.ok ? " Pronta" + (avisos ? ` · ${contar(avisos, "aviso", "avisos")}` : "") : ` ${contar(analise.erros.length, "problema", "problemas")}`));
   s.title = "Clique para ver a lista";
   $("ed-nao-salvo").hidden = !mudou();
   $("ed-salvar").disabled = !podeMexer();
@@ -514,7 +527,7 @@ function manterEncaixes(ids, ligacoes) {
 const naGrade = (v) => Math.round(v);   // (sem grade desde 28/11: só arredonda)
 // Só um de cada: o COMEÇO; e uma chegada (o FINAL ou o FINAL: ARCO)
 const jaTem = (tipo) => { const u = BLOCOS[tipo].unico; return !!u && rascunho.blocos.some((b) => BLOCOS[b.tipo] && BLOCOS[b.tipo].unico === u); };
-const nomeDoUnico = (tipo) => (BLOCOS[tipo].unico === "final" ? "uma chegada (FINAL ou FINAL: ARCO)" : `um ${BLOCOS[tipo].nome}`);
+const nomeDoUnico = (tipo) => (BLOCOS[tipo].unico === "final" ? "uma chegada (Final: Reta ou Final: Arco)" : `um ${BLOCOS[tipo].nome}`);
 
 function adicionar(tipo, x, y, giro = GIRO_PADRAO) {
   if (!podeMexer()) return null;
@@ -557,7 +570,7 @@ function adicionarComClique(tipo) {
   marcados = new Set([novo.id]);
   reanalisar();
   mostrarPainel();
-  if (rascunho.blocos.length === 1) verTudo();   // (o 1º bloco numa pista vazia: enquadra)
+  if (rascunho.blocos.length === 1) verTudo(true);   // (o 1º bloco numa pista vazia: enquadra, de longe)
 }
 // Põe o MEIO do bloco (já girado) no ponto (x, y)
 function centralizar(b, x, y) {
@@ -619,10 +632,10 @@ function copiar(avisar = true) {
   const escolhidos = rascunho.blocos.filter((b) => marcados.has(b.id));
   if (!escolhidos.length) { if (avisar) recado("Escolha um ou mais blocos.", "aviso"); return false; }
   copiados = JSON.parse(JSON.stringify(escolhidos));
-  if (avisar) recado(`${copiados.length} bloco(s) copiado(s).`, "ok");
+  if (avisar) recado(copiados.length === 1 ? "1 bloco copiado." : `${copiados.length} blocos copiados.`, "ok");
   return true;
 }
-function recortar() { if (copiar(false)) { const n = copiados.length; apagar(copiados.map((b) => b.id)); recado(`${n} bloco(s) recortado(s).`, "ok"); } }
+function recortar() { if (copiar(false)) { const n = copiados.length; apagar(copiados.map((b) => b.id)); recado(n === 1 ? "1 bloco recortado." : `${n} blocos recortados.`, "ok"); } }
 // Colar: no lugar do mouse (o grupo mantém o desenho); COMEÇO/FINAL repetidos ficam de fora
 function colar(deslocar = null) {
   if (!copiados || !podeMexer()) return;
@@ -637,7 +650,7 @@ function colar(deslocar = null) {
     rascunho.blocos.push(n);
     novos.push(n);
   }
-  if (novos.length < copiados.length) recado("O COMEÇO e o FINAL não se repetem (ficaram de fora).", "aviso");
+  if (novos.length < copiados.length) recado("O Começo e o Final não se repetem (ficaram de fora).", "aviso");
   marcados = new Set(novos.map((b) => b.id));
   reanalisar();
   mostrarPainel();
@@ -657,18 +670,43 @@ function mudarParametro(id, chave, valor) {
 }
 
 // ---------- Câmera ----------
+// A área da tela que sobra entre a barra, a biblioteca, as ferramentas e o
+// painel (medida: no celular a barra tem 2 linhas e o painel fica embaixo)
 function areaLivre() {
   const r = tela.getBoundingClientRect();
-  return { x1: 20, y1: 66, x2: r.width - ($("ed-painel").hidden ? 20 : 310), y2: r.height - 220 };
+  const caixa = (id) => { const el = $(id); return el && !el.hidden && el.getClientRects().length ? el.getBoundingClientRect() : null; };
+  const barra = caixa("ed-barra"), bib = caixa("ed-biblioteca"), fer = caixa("ed-ferramentas"), painel = caixa("ed-painel");
+  const y1 = barra ? barra.bottom - r.top + 10 : 66;
+  let y2 = r.height - 220, x2 = r.width - 20;
+  if (fer) y2 = fer.top - r.top - 10; else if (bib) y2 = bib.top - r.top - 10;
+  if (painel) {
+    if (painel.left > r.left + r.width / 2) x2 = painel.left - r.left - 10;   // (do lado: computador)
+    else y2 = Math.min(y2, painel.top - r.top - 10);                          // (embaixo: celular)
+  }
+  return { x1: 20, y1, x2, y2: Math.max(y1 + 80, y2) };
+}
+// A câmera vai até o bloco (no meio da área livre; afasta o zoom se ele não couber) e ele fica escolhido
+function irAteOBloco(id) {
+  const info = infoDe(id);
+  if (!info) return;
+  marcados = new Set([id]);
+  mostrarPainel();
+  const c = info.caixa, a = areaLivre(), r = tela.getBoundingClientRect();
+  const cabe = Math.min((a.x2 - a.x1) / (c.x2 - c.x1 + 300), (a.y2 - a.y1) / (c.y2 - c.y1 + 300));
+  cam.zoom = Math.max(0.02, Math.min(cam.zoom, cabe));
+  cam.x = (c.x1 + c.x2) / 2 - ((a.x1 + a.x2) / 2 - r.width / 2) / cam.zoom;
+  cam.y = (c.y1 + c.y2) / 2 - ((a.y1 + a.y2) / 2 - r.height / 2) / cam.zoom;
 }
 function centroDaArea() { const a = areaLivre(); return [(a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2]; }
-function verTudo() {
+function verTudo(longe = false) {
   if (!analise || !analise.pista) return;
-  // pista vazia: um zoom em que os blocos novos vêm num tamanho bom
-  if (!rascunho.blocos.length) { cam.zoom = 0.22; cam.x = 0; cam.y = 0; return; }
+  // pista vazia: um zoom em que os blocos novos vêm num tamanho bom (bem
+  // longe: no celular o COMEÇO ocupava a tela toda — pedido do usuário, 30/11)
+  if (!rascunho.blocos.length) { cam.zoom = 0.12; cam.x = 0; cam.y = 0; return; }
   const c = analise.pista.caixa, a = areaLivre(), r = tela.getBoundingClientRect();
   if (!Number.isFinite(c.x1)) return;
   cam.zoom = Math.max(0.02, Math.min(3, Math.min((a.x2 - a.x1) / (c.x2 - c.x1 + 300), (a.y2 - a.y1) / (c.y2 - c.y1 + 300))));
+  if (longe) cam.zoom = Math.max(0.02, Math.min(cam.zoom * 0.3, 0.15));
   cam.x = (c.x1 + c.x2) / 2 - ((a.x1 + a.x2) / 2 - r.width / 2) / cam.zoom;
   cam.y = (c.y1 + c.y2) / 2 - ((a.y1 + a.y2) / 2 - r.height / 2) / cam.zoom;
 }
@@ -689,7 +727,7 @@ function paraTela(wx, wy) {
   return [(wx - cam.x) * cam.zoom + r.width / 2, (wy - cam.y) * cam.zoom + r.height / 2];
 }
 function ajustarTela() {
-  dpr = window.devicePixelRatio || 1;
+  dpr = Math.min(2, window.devicePixelRatio || 1);
   const r = tela.getBoundingClientRect();
   tela.width = Math.max(1, Math.round(r.width * dpr)); tela.height = Math.max(1, Math.round(r.height * dpr));
 }
@@ -699,6 +737,10 @@ for (const id of ["ed-ima"]) {
   if (v !== null) $(id).checked = v === "1";
   $(id).addEventListener("change", () => guardar("editor-de-cima-" + id, $(id).checked ? "1" : "0"));
 }
+// (Ímã desligado: aviso fixo em cima até ligar de novo)
+const mostrarAvisoDoIma = () => { $("ed-aviso-ima").hidden = $("ed-ima").checked; };
+$("ed-ima").addEventListener("change", mostrarAvisoDoIma);
+mostrarAvisoDoIma();
 
 // ---------- Escolher, arrastar, alças ----------
 // O bloco embaixo do ponto (o de cima, se dois se cruzam)
@@ -721,7 +763,7 @@ function blocoEm(wx, wy) {
 const PASSO_DO_GIRO = 45;
 function alcasAgora() {
   const lista = [];
-  if (!analise || !analise.pista || !marcados.size) return lista;
+  if (!analise || !analise.pista || !marcados.size || ehCelular()) return lista;
   const ids = [...marcados].filter((id) => infoDe(id));
   if (!ids.length) return lista;
   const cs = ids.map((id) => infoDe(id).caixa);
@@ -745,18 +787,39 @@ function alcasAgora() {
 // opções de ligar/desligar, lado e sentido de cada bloco (BLOCOS[tipo].botoes
 // em blocos.js) aparecem como botões só com desenho, sem texto, embaixo do
 // bloco escolhido. Aceso = ligado; apagado e tracejado = desligado.
+// Desde 30/11 (pedido do usuário) TODO bloco também tem, depois das opções,
+// GIRAR para os dois lados (de 45 em 45°, como Q/E; não no bloco redondo),
+// DUPLICAR e APAGAR.
 const LADO_DO_BOTAO = 36;
+const ACOES_DO_BLOCO = [{ acao: "girar-esq", desenho: "girar-esq" }, { acao: "girar-dir", desenho: "girar-dir" },
+                        { acao: "duplicar", desenho: "duplicar" }, { acao: "apagar", desenho: "apagar" }];
 function botoesDoBloco() {
   if (!podeMexer() || marcados.size !== 1 || !analise || !analise.pista) return [];
   const id = [...marcados][0], b = blocoPorId(id), info = infoDe(id), def = b && BLOCOS[b.tipo];
-  if (!def || !def.botoes || !info) return [];
+  if (!def || !info) return [];
   const p = parametrosDoBloco(b.tipo, b.params), c = info.caixa, [cx, cy] = paraTela((c.x1 + c.x2) / 2, c.y2);
-  const L = LADO_DO_BOTAO, n = def.botoes.length, largura = n * L + (n - 1) * 8, y = cy + 14;
-  return def.botoes.map((k, i) => ({ ...k, x: cx - largura / 2 + i * (L + 8), y, L, ligada: k.ligado(p), p, id }));
+  const opcoes = (def.botoes || []).map((k) => ({ ...k, ligada: k.ligado(p), p, id }));
+  const acoes = ACOES_DO_BLOCO.filter((a) => !(def.semGiro && a.acao.startsWith("girar"))).map((a) => ({ ...a, ligada: true, p, id }));
+  // 1ª fileira: os botões padrão (girar, duplicar, apagar); 2ª: as opções do
+  // bloco, embaixo (pedido do usuário, 30/11: a Curva tinha botões demais numa
+  // fileira só); sempre dentro da tela
+  const L = LADO_DO_BOTAO, VAO = 8, W = tela.getBoundingClientRect().width;
+  const larguraDe = (n) => n * L + Math.max(0, n - 1) * VAO;
+  const saida = [];
+  [acoes, opcoes].filter((f) => f.length).forEach((fileira, f) => {
+    const largura = larguraDe(fileira.length);
+    let x = Math.max(10, Math.min(W - 10 - largura, cx - largura / 2));
+    const y = cy + 14 + f * (L + VAO);
+    for (const k of fileira) { saida.push({ ...k, x, y, L }); x += L + VAO; }
+  });
+  return saida;
 }
 const botaoDoBlocoEm = (sx, sy) => botoesDoBloco().find((k) => sx >= k.x && sx <= k.x + k.L && sy >= k.y && sy <= k.y + k.L) || null;
 function apertarBotaoDoBloco(k) {
-  for (const [param, valor] of Object.entries(k.clicar(k.p))) mudarParametro(k.id, param, valor);
+  if (k.acao === "girar-esq" || k.acao === "girar-dir") girarSelecao(k.acao === "girar-esq" ? -PASSO_DO_GIRO : PASSO_DO_GIRO);
+  else if (k.acao === "duplicar") duplicar();
+  else if (k.acao === "apagar") apagar([k.id]);
+  else for (const [param, valor] of Object.entries(k.clicar(k.p))) mudarParametro(k.id, param, valor);
   mostrarPainel();
 }
 function desenharBotoesDoBloco() {
@@ -772,9 +835,31 @@ function desenharBotoesDoBloco() {
   for (const k of lista) {
     ctx.beginPath(); ctx.roundRect(k.x, k.y, k.L, k.L, 8);
     ctx.fillStyle = "rgba(20, 18, 34, 0.94)"; ctx.fill();
-    ctx.setLineDash([]); ctx.lineWidth = 1.5; ctx.strokeStyle = k.ligada ? "#a78bfa" : "rgba(148, 163, 184, 0.55)"; ctx.stroke();
+    ctx.setLineDash([]); ctx.lineWidth = 1.5; ctx.strokeStyle = k.acao === "apagar" ? "#f87171" : k.ligada ? "#a78bfa" : "rgba(148, 163, 184, 0.55)"; ctx.stroke();
     const x0 = k.x, y0 = k.y, L = k.L, mx = x0 + L / 2, my = y0 + L / 2;
-    if (k.desenho === "curva-dentro" || k.desenho === "curva-fora") {
+    if (k.desenho === "girar-esq" || k.desenho === "girar-dir") {
+      // uma volta com a seta para o lado do giro
+      const dir = k.desenho === "girar-dir" ? 1 : -1, r = 9, a0 = dir > 0 ? Math.PI * 1.1 : -Math.PI * 0.1, a1 = a0 + Math.PI * 1.3 * dir;
+      ctx.lineWidth = 3; ctx.lineCap = "round"; ctx.strokeStyle = CLARO;
+      ctx.beginPath(); ctx.arc(mx, my + 1, r, a0, a1, dir < 0); ctx.stroke();
+      const px = mx + Math.cos(a1) * r, py = my + 1 + Math.sin(a1) * r, tg = a1 + (Math.PI / 2) * dir;
+      ctx.fillStyle = CLARO; ctx.beginPath();
+      ctx.moveTo(px + Math.cos(tg) * 6, py + Math.sin(tg) * 6);
+      ctx.lineTo(px + Math.cos(tg + 2.4) * 5, py + Math.sin(tg + 2.4) * 5);
+      ctx.lineTo(px + Math.cos(tg - 2.4) * 5, py + Math.sin(tg - 2.4) * 5);
+      ctx.closePath(); ctx.fill();
+    } else if (k.desenho === "duplicar") {
+      // dois quadrados, um por cima do outro
+      ctx.lineWidth = 2.2; ctx.strokeStyle = CLARO;
+      ctx.beginPath(); ctx.roundRect(x0 + 8, y0 + 12, 15, 15, 3); ctx.stroke();
+      ctx.fillStyle = "rgba(20, 18, 34, 0.94)"; ctx.beginPath(); ctx.roundRect(x0 + 13, y0 + 7, 15, 15, 3); ctx.fill(); ctx.stroke();
+    } else if (k.desenho === "apagar") {
+      // a lixeira
+      ctx.lineWidth = 2.2; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "#fca5a5";
+      ctx.beginPath(); ctx.moveTo(x0 + 9, y0 + 11); ctx.lineTo(x0 + L - 9, y0 + 11); ctx.moveTo(mx - 3, y0 + 8); ctx.lineTo(mx + 3, y0 + 8); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x0 + 11, y0 + 14); ctx.lineTo(x0 + 12.5, y0 + L - 8); ctx.lineTo(x0 + L - 12.5, y0 + L - 8); ctx.lineTo(x0 + L - 11, y0 + 14); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(mx - 3, y0 + 17); ctx.lineTo(mx - 3, y0 + L - 12); ctx.moveTo(mx + 3, y0 + 17); ctx.lineTo(mx + 3, y0 + L - 12); ctx.stroke();
+    } else if (k.desenho === "curva-dentro" || k.desenho === "curva-fora") {
       // um quarto de curva com as duas paredes; a do botão grossa
       for (const [r, qual] of [[9, "curva-dentro"], [22, "curva-fora"]]) { traco(qual === k.desenho, k.ligada); ctx.beginPath(); ctx.arc(x0 + 7, y0 + L - 7, r, -Math.PI / 2, 0); ctx.stroke(); }
     } else if (k.desenho === "reta-esq" || k.desenho === "reta-dir") {
@@ -809,7 +894,8 @@ function desenharBotoesDoBloco() {
   ctx.setLineDash([]); ctx.restore();
 }
 function alcaEm(sx, sy) {
-  for (const a of alcasAgora()) { const [ax, ay] = paraTela(...a.p); if (Math.hypot(ax - sx, ay - sy) < 11) return a; }
+  const alcance = ultimoFoiToque ? 22 : 11;   // (o dedo é maior que o mouse)
+  for (const a of alcasAgora()) { const [ax, ay] = paraTela(...a.p); if (Math.hypot(ax - sx, ay - sy) < alcance) return a; }
   return null;
 }
 // O ÍMÃ: das conexões livres dos blocos que se mexem, a mais perto de uma
@@ -840,8 +926,45 @@ function imaPara(movendo) {
   if (!melhor) return null;
   return { giro: melhor.deles.t - melhor.minha.t, de: melhor.minha.p, para: melhor.deles.p, W: melhor.deles.W };
 }
+// CELULAR (30/11): tela de toque ou estreita. Sem as alças ("Photoshop"), as
+// barras do painel viram botões que abrem a barra (pedidos do usuário)
+const ehCelular = () => matchMedia("(hover: none), (max-width: 760px)").matches;
+// TOQUE (30/11): dois dedos = pinça (zoom) e câmera; o que um dedo estava
+// fazendo (mover bloco, alça) volta como estava antes do 2º dedo
+const dedos = new Map();
+let pinca = null, ultimoFoiToque = false;
+function comecarPinca() {
+  if (arraste && arraste.tipo === "mover" && arraste.moveu) {
+    for (const id of arraste.ids) { const b = blocoPorId(id), q = arraste.origens.get(id); if (b && q) { b.x = q.x; b.y = q.y; b.params.giro = q.giro; } }
+    reanalisar();
+  } else if (arraste && arraste.tipo === "alca") {
+    for (const [id, f] of arraste.fotos) { const b = blocoPorId(id), v = JSON.parse(f); if (b) { b.x = v.x; b.y = v.y; b.params = v.params; } }
+    reanalisar();
+  }
+  arraste = null; tela.classList.remove("arrastando");
+  const [a, b] = [...dedos.values()];
+  pinca = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
+}
+function andarPinca() {
+  const [a, b] = [...dedos.values()], r = tela.getBoundingClientRect();
+  const d = Math.hypot(a.x - b.x, a.y - b.y) || 1, cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+  zoom(d / pinca.d, cx - r.left, cy - r.top);
+  cam.x -= (cx - pinca.cx) / cam.zoom; cam.y -= (cy - pinca.cy) / cam.zoom;
+  pinca = { d, cx, cy };
+}
+function soltarDedo(e) {
+  if (!dedos.delete(e.pointerId) || !pinca) return false;
+  if (dedos.size < 2) { pinca = null; arraste = null; tela.classList.remove("arrastando"); }
+  return true;   // (era a pinça: o resto do "soltar" não vale)
+}
+tela.addEventListener("pointercancel", (e) => { if (!soltarDedo(e)) { arraste = null; tela.classList.remove("arrastando"); } });
 tela.addEventListener("pointerdown", (e) => {
   if (!rascunho) return;
+  ultimoFoiToque = e.pointerType === "touch";
+  if (ultimoFoiToque) {
+    dedos.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (dedos.size >= 2) { tela.setPointerCapture(e.pointerId); if (!pinca) comecarPinca(); return; }
+  }
   const r = tela.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top;
   const [wx, wy] = paraMundo(sx, sy);
   tela.setPointerCapture(e.pointerId);
@@ -876,6 +999,8 @@ tela.addEventListener("pointerdown", (e) => {
   tela.classList.add("arrastando");
 });
 tela.addEventListener("pointermove", (e) => {
+  if (dedos.has(e.pointerId)) dedos.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinca) { if (dedos.size >= 2) andarPinca(); return; }
   const r = tela.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top;
   mouseNaTela = [sx, sy];
   const [wx, wy] = paraMundo(sx, sy);
@@ -902,8 +1027,8 @@ tela.addEventListener("pointermove", (e) => {
     const o = arraste.origens.get(arraste.principal);
     dx = naGrade(o.x + dx) - o.x; dy = naGrade(o.y + dy) - o.y;
     for (const id of arraste.ids) { const b = blocoPorId(id), q = arraste.origens.get(id); b.x = q.x + dx; b.y = q.y + dy; b.params.giro = q.giro; }
-    // Ímã: perto de uma conexão livre, o grupo gira e encaixa
-    reanalisarRapido();
+    // Ímã: perto de uma conexão livre, o grupo gira e encaixa (os encaixes
+    // ocupados entre os blocos parados não mudam durante o arrasto)
     const ima = imaPara(new Set(arraste.ids));
     if (ima) {
       const [px, py] = ima.de, a = ima.giro, co = Math.cos(a), si = Math.sin(a);
@@ -914,7 +1039,7 @@ tela.addEventListener("pointermove", (e) => {
       }
       arraste.encaixou = true;
     } else arraste.encaixou = false;
-    reanalisar();
+    montagemPendente = true;
     return;
   }
   if (arraste.tipo === "alca") {
@@ -944,15 +1069,19 @@ tela.addEventListener("pointermove", (e) => {
         const d = (wx - arraste.inicio[0]) * a.eixo[0] + (wy - arraste.inicio[1]) * a.eixo[1];
         valor = arraste.valor + d * a.fator;
       }
-      valor = Math.max(campoDef.min, Math.min(campoDef.max, Number((Math.round(valor / campoDef.passo) * campoDef.passo).toFixed(6))));
+      valor = campoDef.degraus ? valorDoDegrau(campoDef, degrauDe(campoDef, valor))   // (de degrau em degrau)
+        : Math.max(campoDef.min, Math.min(campoDef.max, Number((Math.round(valor / campoDef.passo) * campoDef.passo).toFixed(6))));
       b.params = { ...parametrosDoBloco(b.tipo, { ...b.params, [a.param]: valor }), giro: b.params.giro || 0 };
       manterEncaixes([b.id], arraste.encaixes);
     }
-    reanalisar();
+    montagemPendente = true;
     atualizarPainelVivo();
   }
 });
 tela.addEventListener("pointerup", (e) => {
+  if (soltarDedo(e)) return;
+  // (o arrasto terminou: a pista completa, com o histórico)
+  if (arraste && ((arraste.tipo === "mover" && arraste.moveu) || arraste.tipo === "alca")) { montagemPendente = false; reanalisar(); }
   // (clique no vazio, sem arrastar a câmera: desmarca)
   if (arraste && arraste.tipo === "camera" && arraste.desmarcar && Math.hypot(e.clientX - arraste.sx, e.clientY - arraste.sy) < 4 && marcados.size) { marcados.clear(); mostrarPainel(); }
   if (arraste && arraste.tipo === "mover" && arraste.moveu && arraste.encaixou) recado("Encaixou.", "ok");
@@ -1005,7 +1134,10 @@ function comecarArrasteDaBiblioteca(tipo, e) {
   const soltar = (ev) => {
     window.removeEventListener("pointermove", mover);
     window.removeEventListener("pointerup", soltar);
+    window.removeEventListener("pointercancel", soltar);
     document.body.classList.remove("ed-soltando");
+    // (pointercancel = o dedo rolou a barra das peças: não entra bloco)
+    if (ev.type === "pointercancel") { if (novo) { rascunho.blocos = rascunho.blocos.filter((b) => b !== novo); marcados.clear(); reanalisar(); mostrarPainel(); } return; }
     if (!novo) { adicionarComClique(tipo); return; }
     if (!naArea(ev)) { rascunho.blocos = rascunho.blocos.filter((b) => b !== novo); marcados.clear(); }
     reanalisar();
@@ -1013,9 +1145,33 @@ function comecarArrasteDaBiblioteca(tipo, e) {
   };
   window.addEventListener("pointermove", mover);
   window.addEventListener("pointerup", soltar);
+  window.addEventListener("pointercancel", soltar);
 }
+// (onde a barra de cima termina: no celular ela tem 2 ou 3 linhas, e a lista
+// de temas, os avisos e a lista de problemas começam logo abaixo dela)
+new ResizeObserver(() => {
+  const r = $("ed-barra").getBoundingClientRect();
+  if (r.height) document.documentElement.style.setProperty("--ed-abaixo-da-barra", `${Math.round(r.bottom)}px`);
+}).observe($("ed-barra"));
+// A ENGRENAGEM do editor (30/11, pedido do usuário): os comandos (Shift +
+// arrastar para escolher vários etc.). Abre sozinha ao entrar numa pista no
+// computador; no celular começa fechada e mostra os gestos de toque
+$("ed-botao-gaveta").addEventListener("click", () => { $("ed-atalhos").hidden = !$("ed-atalhos").hidden; });
+function prepararEngrenagem() {
+  const celular = ehCelular();
+  $("ed-atalhos").hidden = celular;
+  $("ed-atalhos-pc").hidden = celular;
+  $("ed-atalhos-toque").hidden = !celular;
+}
+// Botões de toque (celular): o que no computador é tecla
+$("ed-desfazer-toque").addEventListener("click", () => { if (rascunho) desfazer(); });
+$("ed-refazer-toque").addEventListener("click", () => { if (rascunho) refazer(); });
+$("ed-ver-tudo-toque").addEventListener("click", () => { if (rascunho) verTudo(); });
 // (durante um arraste: monta a pista sem passar pelo histórico)
-function reanalisarRapido() { analise = montarPista(rascunho, { quantas: 1000 }); }
+function reanalisarRapido() { analise = montarPista(rascunho, { quantas: 1000, lados: false }); }
+// (arrasto de bloco/alça: a pista é montada no máximo uma vez por quadro, no
+// começo do quadro; ao soltar, reanalisar() monta completa e anota no histórico)
+let montagemPendente = false;
 
 // ---------- Biblioteca (embaixo, na horizontal: imagem e nome) ----------
 // As categorias em ABAS em cima; embaixo, as peças da aba aberta
@@ -1065,7 +1221,9 @@ function redesenharPrevias() {
     const c = peca.querySelector("canvas"), w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
     if (!w || !h) continue;
     c.width = w; c.height = h;
-    const g = geometriaDoBloco(peca.dataset.tipo, {}, 120);
+    // (só a MINIATURA do Afunilado vem com a entrada mais larga, para a forma
+    // aparecer — pedido do usuário, 30/11; a peça de verdade segue quem vem antes)
+    const g = geometriaDoBloco(peca.dataset.tipo, {}, 120, peca.dataset.tipo === "funil" ? 300 : null);
     desenharPistaPequena(c.getContext("2d"), { ...g, tema }, w, h, 6 * dpr);
   }
 }
@@ -1073,6 +1231,7 @@ function redesenharPrevias() {
 // ---------- Painel da direita ----------
 // Um bloco: os parâmetros (mudam na hora), o giro e os encaixes. Vários: o
 // que dá para fazer com o grupo. Nenhum: a situação da pista e as teclas.
+let barraAberta = null;   // (celular: a barra do painel que está aberta)
 function mostrarPainel() {
   const painel = $("ed-painel");
   painel.replaceChildren();
@@ -1083,29 +1242,40 @@ function mostrarPainel() {
   const id = selecionado(), b = id !== null ? blocoPorId(id) : null;
   if (b) {
     const def = BLOCOS[b.tipo];
+    // (sem a explicação do bloco; girar, duplicar e apagar ficam nos botões
+    // embaixo do bloco — pedidos do usuário, 30/11)
     const titulo = elemento("h2", "");
     titulo.append(icone(def.icone), document.createTextNode(" " + def.nome));
-    painel.append(titulo, elemento("p", "ed-descricao", def.descricao));
-    for (const c of def.params) if (!c.fixo && !c.botao) painel.append(campo(b, c));   // (as opções de botão ficam embaixo do bloco)
+    painel.append(titulo);
+    const campos = elemento("div", "ed-campos");
+    for (const c of def.params) if (!c.fixo && !c.botao) campos.append(campo(b, c));   // (as opções de botão ficam embaixo do bloco)
     // (a barra também anda de 45 em 45°, a partir do giro que a peça já tem;
     // bloco redondo — semGiro, o BUMPER — não tem giro: pedido do usuário, 29/11)
-    const g0 = (((b.params.giro || 0) % PASSO_DO_GIRO) + PASSO_DO_GIRO) % PASSO_DO_GIRO;
-    if (!def.semGiro) painel.append(campo(b, { id: "giro", rotulo: "Giro", min: g0 - 180, max: g0 + 180, passo: PASSO_DO_GIRO, padrao: 0, unidade: "°" }));
-    const acoes = elemento("div", "ed-acoes");
-    const linha = elemento("div", "ed-linha-botoes");
-    if (!def.semGiro) linha.append(botao("−90°", "rotate-2", "", () => girarSelecao(-90)), botao("+90°", "rotate-clockwise-2", "", () => girarSelecao(90)));
-    const dup = botao("Duplicar (Ctrl+D)", "copy", "", duplicar), apaga = botao("Apagar (Delete)", "trash", "perigo", () => apagar([b.id]));
-    for (const x of [dup, apaga, ...linha.children]) x.disabled = !podeMexer();
-    acoes.append(linha, dup, apaga);
-    painel.append(acoes);
-    const info = infoDe(b.id);
-    if (info && !def.solto) {
-      const ul = elemento("ul", "ed-conexoes"), ligs = analise.ligacoes || [];
-      const nome = (lista, k) => (lista.length > 1 ? ` ${k + 1}` : "");
-      info.entradas.forEach((_, jj) => { const ok = ligs.some(([, x, , e]) => x === b.id && e === jj); ul.append(elemento("li", ok ? "ok" : "livre", `Entrada${nome(info.entradas, jj)}: ${ok ? "encaixada" : "solta"}`)); });
-      info.saidas.forEach((_, ii) => { const ok = ligs.some(([x, , sa]) => x === b.id && sa === ii); ul.append(elemento("li", ok ? "ok" : "livre", `Saída${nome(info.saidas, ii)}: ${ok ? "encaixada" : "solta"}`)); });
-      painel.append(ul);
+    // (o GIRO NA TELA conta a partir do giro padrão: a peça na posição em que entra
+    // mostra 0° — pedido do usuário, 30/11; o valor guardado continua o de sempre)
+    const g0 = (((giroNaTela(b) % PASSO_DO_GIRO) + PASSO_DO_GIRO) % PASSO_DO_GIRO);
+    if (!def.semGiro) campos.append(campo(b, { id: "giro", rotulo: "Giro", min: g0 - 180, max: g0 + 180, passo: PASSO_DO_GIRO, padrao: 0, unidade: "°" }));
+    painel.append(campos);
+    // CELULAR: cada barra vira um botão (nome e valor); tocar abre a barra
+    // dela (uma por vez; continua aberta enquanto o mesmo bloco está escolhido)
+    painel.classList.toggle("celular", ehCelular());
+    if (ehCelular()) {
+      if (barraAberta && barraAberta.bloco !== b.id) barraAberta = null;
+      for (const caixa of campos.querySelectorAll(".ed-parametro")) {
+        if (!caixa.querySelector("input[type=range]")) continue;
+        caixa.classList.add("recolhido");
+        caixa.classList.toggle("aberto", !!barraAberta && barraAberta.param === caixa.dataset.param);
+        caixa.querySelector(".ed-parametro-cabeca").addEventListener("click", (ev) => {
+          ev.preventDefault();
+          const abrir = !caixa.classList.contains("aberto");
+          for (const x of campos.querySelectorAll(".ed-parametro.aberto")) x.classList.remove("aberto");
+          caixa.classList.toggle("aberto", abrir);
+          barraAberta = abrir ? { bloco: b.id, param: caixa.dataset.param } : null;
+          if (abrir) caixa.scrollIntoView({ block: "nearest" });   // (a gaveta é baixa: rola até a barra aberta)
+        });
+      }
     }
+    // (sem a lista "Entrada/Saída: encaixada": pedido do usuário, 30/11)
     const avisos = [...analise.erros, ...analise.avisos].filter((x) => x.bloco === b.id && !x.livre);
     if (avisos.length) { const ul = elemento("ul", "ed-problemas"); for (const a of avisos) ul.append(elemento("li", "aviso", a.texto)); painel.append(ul); }
     return;
@@ -1131,18 +1301,30 @@ function mostrarListaDaSituacao(abrir) {
   if (!abrir || !analise) { caixa.hidden = true; return; }
   caixa.replaceChildren();
   const ul = elemento("ul", "ed-problemas");
-  const outros = analise.avisos.filter((a) => !a.livre), soltos = analise.avisos.filter((a) => a.livre);
+  const outros = analise.avisos.filter((a) => !a.livre);   // (as conexões soltas não entram na lista)
   if (!analise.erros.length && !outros.length) ul.append(elemento("li", "ok", "Pronta: dá para testar e salvar."));
   const item = (x, classe) => {
     const li = elemento("li", classe + (x.bloco !== undefined ? " clicavel" : ""), x.texto);
     if (x.bloco !== undefined) li.addEventListener("click", () => { marcados = new Set([x.bloco]); mostrarPainel(); });
+    if (x.bloco !== undefined && x.localizar) {
+      // (botão de IR ATÉ A PEÇA, só no FINAL não encaixado: a câmera vai até ele e ele fica escolhido — pedido do usuário, 30/11)
+      const ir = botao("", "focus-2", "ed-ir-ate", (ev) => { ev.stopPropagation(); irAteOBloco(x.bloco); });
+      ir.title = "Ir até a peça"; ir.setAttribute("aria-label", "Ir até a peça");
+      li.append(ir);
+    }
     return li;
   };
   for (const x of analise.erros) ul.append(item(x, "erro"));
   for (const x of outros) ul.append(item(x, "aviso"));
-  for (const x of soltos) ul.append(item(x, "livre"));
   caixa.append(ul);
   caixa.hidden = false;
+}
+// O giro como aparece no painel: a partir do GIRO_PADRAO (a peça como entra = 0°),
+// de −180 a 180 (o guardado no bloco não muda: pistas e códigos continuam iguais)
+function giroNaTela(b) {
+  let g = ((b.params.giro || 0) - GIRO_PADRAO) % 360;
+  if (g > 180) g -= 360; else if (g <= -180) g += 360;
+  return g;
 }
 // Com uma alça andando, os números do painel acompanham
 function atualizarPainelVivo() {
@@ -1150,20 +1332,38 @@ function atualizarPainelVivo() {
   if (id === null) return;
   const b = blocoPorId(id), p = parametrosDoBloco(b.tipo, b.params);
   for (const caixa of $("ed-painel").querySelectorAll(".ed-parametro")) {
-    const chave = caixa.dataset.param, v = chave === "giro" ? b.params.giro || 0 : p[chave];
+    const chave = caixa.dataset.param, cDef = BLOCOS[b.tipo].params.find((x) => x.id === chave);
+    let v = chave === "giro" ? giroNaTela(b) : p[chave];
     if (v === undefined) continue;
+    if (cDef && cDef.degraus) v = degrauDe(cDef, v);
     for (const entrada of caixa.querySelectorAll("input")) if (document.activeElement !== entrada) entrada.value = v;
     const valor = caixa.querySelector(".ed-parametro-valor");
     if (valor && caixa.dataset.unidade !== undefined) valor.textContent = `${Number(v).toLocaleString("pt-BR")} ${caixa.dataset.unidade}`.trim();
   }
 }
+// Os controles do painel são ÍCONES, sem texto (pedido do usuário, 30/11): o
+// nome fica no título (passar o mouse) e, no celular, aparece com a barra
+// aberta. Controle novo no painel = um ícone aqui (Tabler, tela/icones);
+// sem ícone, vai o genérico.
+const ICONE_DO_PARAMETRO = {
+  "Largura": "arrows-horizontal", "Largura da largada": "arrows-horizontal", "Largura do corredor": "road", "Largura no fim": "arrow-autofit-width",
+  "Comprimento": "ruler", "Comprimento (parte larga)": "ruler", "Comprimento da ilha": "ruler-2", "Largura da ilha": "oval",
+  "Raio": "border-radius", "Ângulo": "angle", "Pedras": "circles", "Giro": "rotate-clockwise",
+  "Tamanho": "resize", "Tamanho do tambor": "resize", "Direção da saída": "arrow-bear-right", "Velocidade das pás": "propeller",
+  "Distância das pás à parede": "spacing-horizontal", "Tamanho do vão": "space", "Por onde entra": "crosshair",
+  "Força": "bolt", "Força da batida": "bolt", "Área dos pedaços": "radar",
+};
 function campo(b, c) {
-  const p = parametrosDoBloco(b.tipo, b.params), atual = c.id === "giro" ? b.params.giro || 0 : p[c.id];
+  const p = parametrosDoBloco(b.tipo, b.params), atual = c.id === "giro" ? giroNaTela(b) : p[c.id];
   const caixa = elemento(c.opcoes ? "div" : "label", "ed-parametro");
   caixa.dataset.param = c.id;
   const cabeca = elemento("div", "ed-parametro-cabeca");
   const valor = elemento("span", "ed-parametro-valor");
-  cabeca.append(elemento("span", "ed-parametro-nome", c.rotulo), valor);
+  const nome = elemento("span", "ed-parametro-nome");
+  nome.append(icone(ICONE_DO_PARAMETRO[c.rotulo] || "adjustments-horizontal"), elemento("span", "ed-parametro-texto", c.rotulo));
+  caixa.title = c.rotulo;
+  nome.setAttribute("aria-label", c.rotulo);
+  cabeca.append(nome, valor);
   caixa.append(cabeca);
   // (só barras e botões, sem campo de digitar: pedido do usuário, 28/11)
   if (c.opcoes) {
@@ -1179,13 +1379,20 @@ function campo(b, c) {
     caixa.append(grupo);
     return caixa;
   }
-  caixa.dataset.unidade = c.unidade;
-  const mostrar = (v) => { valor.textContent = `${Number(v).toLocaleString("pt-BR")} ${c.unidade}`.trim(); };
+  // DEGRAUS (30/11): a barra vai de 1 até o último degrau, sem unidade; o valor
+  // de verdade é o do degrau (ver DEGRAUS em blocos.js)
+  caixa.dataset.unidade = c.degraus ? "" : c.unidade;
+  const mostrar = (v) => { valor.textContent = `${Number(v).toLocaleString("pt-BR")} ${caixa.dataset.unidade}`.trim(); };
   const faixa = elemento("input");
-  Object.assign(faixa, { type: "range", min: c.min, max: c.max, step: c.passo, value: atual });
+  if (c.degraus) Object.assign(faixa, { type: "range", min: 1, max: quantosDegraus(c), step: 1, value: degrauDe(c, atual) });
+  else Object.assign(faixa, { type: "range", min: c.min, max: c.max, step: c.passo, value: atual });
   faixa.disabled = !podeMexer();
-  faixa.addEventListener("input", () => { mostrar(faixa.value); mudarParametro(b.id, c.id, Number(faixa.value)); });
-  mostrar(atual);
+  faixa.addEventListener("input", () => {
+    mostrar(faixa.value);
+    const v = c.degraus ? valorDoDegrau(c, Number(faixa.value)) : Number(faixa.value) + (c.id === "giro" ? GIRO_PADRAO : 0);
+    mudarParametro(b.id, c.id, v);
+  });
+  mostrar(c.degraus ? degrauDe(c, atual) : atual);
   caixa.append(faixa);
   return caixa;
 }
@@ -1251,20 +1458,23 @@ function andarComAsTeclas(agora) {
 function prepararSetas() {
   setas = [];
   if (!$("ed-setas").checked || !analise || !analise.pista) return;
-  const e = 110;
+  // (30/11: a direção vem da MESMA regra da física — antes a roleta, o funil
+  // 3D e a saída do salão mostravam uma direção fixa errada, e onde duas zonas
+  // se cruzavam saíam duas setas no mesmo ponto)
+  const e = 110, direcao = direcoesDaPista(analise.pista), vistos = new Set();
   for (const z of analise.pista.zonas) {
     const xs = z.poligono.map((q) => q[0]), ys = z.poligono.map((q) => q[1]);
     for (let x = Math.ceil(Math.min(...xs) / e) * e; x <= Math.max(...xs); x += e) for (let y = Math.ceil(Math.min(...ys) / e) * e; y <= Math.max(...ys); y += e) {
-      if (!dentroDoPoligono(x, y, z.poligono)) continue;
-      let ux, uy;
-      if (z.tipo === "arco") { const rx = x - z.centro[0], ry = y - z.centro[1], d = Math.hypot(rx, ry) || 1; ux = (-ry / d) * z.sentido; uy = (rx / d) * z.sentido; }
-      else [ux, uy] = z.dir;
-      setas.push([x, y, ux, uy]);
+      const chave = x + "," + y;
+      if (vistos.has(chave) || !dentroDoPoligono(x, y, z.poligono)) continue;
+      vistos.add(chave);
+      const d = direcao(x, y);
+      if (d && Number.isFinite(d.ux) && Number.isFinite(d.uy)) setas.push([x, y, d.ux, d.uy]);
     }
   }
   for (const t of analise.pista.turbos) {
     const c = t.poligono.reduce((s, v) => [s[0] + v[0] / 4, s[1] + v[1] / 4], [0, 0]);
-    setas.push([c[0], c[1], t.dir[0], t.dir[1]]);
+    setas.push([c[0], c[1], t.dir[0], t.dir[1], true]);   // (a do turbo aparece sempre, em qualquer zoom)
   }
 }
 
@@ -1273,9 +1483,32 @@ function prepararSetas() {
 // piso, paredes, pedras, pinos, turbos, chegada e porteira nas cores do
 // tema; os escolhidos em destaque; as conexões (soltas: vermelhas/verdes;
 // encaixadas: um pontinho); as alças; a grade e o retângulo de seleção.
+// EDITOR PARADO (30/11, desempenho): o quadro só é desenhado de novo quando
+// algo que aparece mudou (câmera, pista, escolha, mouse, arrasto, tamanho,
+// tema, setas) ou quando há peça animada à vista (setas do turbo, pás da
+// roleta, tiro do canhão); por garantia, pelo menos 4 vezes por segundo.
+let ultimoDesenho = { chave: "", quando: 0, analise: null };
+function animacaoNaTela(p) {
+  if (!p) return false;
+  const r = tela.getBoundingClientRect(), [x1, y1] = paraMundo(0, 0), [x2, y2] = paraMundo(r.width, r.height);
+  const ve = (cx, cy, raio) => cx + raio >= x1 && cx - raio <= x2 && cy + raio >= y1 && cy - raio <= y2;
+  for (const t of p.turbos || []) if (ve(t.origem[0], t.origem[1], (t.comprimento || 0) + 60)) return true;
+  for (const ro of p.rotores || []) if (ve(ro.centro[0], ro.centro[1], ro.braco + 20)) return true;
+  for (const c of p.canhoes || []) { const L = c.velocidade * 30 * c.duracao; if (ve(c.de[0] + c.dir[0] * L / 2, c.de[1] + c.dir[1] * L / 2, L / 2 + 200)) return true; }
+  return false;
+}
+function precisaDesenhar(agora) {
+  const a = arraste ? `${arraste.tipo}|${arraste.fim || ""}` : "";
+  const chave = `${cam.x}|${cam.y}|${cam.zoom}|${tela.width}|${tela.height}|${[...marcados].join(",")}|${pairando}|${a}|${mouseNaTela}|${rascunho.tema}|${$("ed-setas").checked}|${travada}`;
+  const mudou = chave !== ultimoDesenho.chave || analise !== ultimoDesenho.analise || agora - ultimoDesenho.quando > 250 || animacaoNaTela(analise && analise.pista);
+  if (mudou) ultimoDesenho = { chave, quando: agora, analise };
+  return mudou;
+}
 function quadro(agora = performance.now()) {
   if (!aberto || !rascunho || $("ed-construcao").hidden || $("editor").hidden) return;
   andarComAsTeclas(agora);
+  if (montagemPendente) { montagemPendente = false; reanalisarRapido(); prepararSetas(); }
+  if (!precisaDesenhar(agora)) { requestAnimationFrame(quadro); return; }
   const segundos = agora / 1000;
   const w = tela.width, h = tela.height, p = analise && analise.pista;
   const paleta = paletaDoTema(rascunho.tema), z = cam.zoom * dpr;
@@ -1304,8 +1537,16 @@ function quadro(agora = performance.now()) {
     const destacar = (id, cor, linha) => {
       const b = p.blocos.find((x) => x.id === id);
       if (!b) return;
+      // (todos os pedaços no MESMO sentido: pedaços em sentidos opostos se
+      // anulavam no preenchimento e só parte do bloco ficava pintada — visto na
+      // Bifurcação, 30/11)
       ctx.beginPath();
-      for (const f of b.formas) { ctx.moveTo(...f[0]); for (let k = 1; k < f.length; k++) ctx.lineTo(...f[k]); ctx.closePath(); }
+      for (const f of b.formas) {
+        let area = 0;
+        for (let k = 0, j = f.length - 1; k < f.length; j = k++) area += f[j][0] * f[k][1] - f[k][0] * f[j][1];
+        const pts = area < 0 ? [...f].reverse() : f;
+        ctx.moveTo(...pts[0]); for (let k = 1; k < pts.length; k++) ctx.lineTo(...pts[k]); ctx.closePath();
+      }
       ctx.fillStyle = cor; ctx.fill();
       if (linha) { ctx.strokeStyle = linha; ctx.lineWidth = Math.max(4, 2.5 / cam.zoom); ctx.stroke(); }
     };
@@ -1365,15 +1606,6 @@ function quadro(agora = performance.now()) {
       }
     }
     if (p.porteira) { ctx.strokeStyle = "#a78bfa"; ctx.lineWidth = Math.max(12, minimo * 2); ctx.beginPath(); ctx.moveTo(p.porteira[0], p.porteira[1]); ctx.lineTo(p.porteira[2], p.porteira[3]); ctx.stroke(); }
-    if (setas.length) {
-      ctx.strokeStyle = "rgba(255, 196, 0, 0.95)"; ctx.lineWidth = Math.max(4, 2 / cam.zoom);
-      ctx.beginPath();
-      for (const [x, y, sx, sy] of setas) {
-        ctx.moveTo(x - sx * 26, y - sy * 26); ctx.lineTo(x + sx * 20, y + sy * 20);
-        ctx.moveTo(x + sx * 4 + sy * 12, y + sy * 4 - sx * 12); ctx.lineTo(x + sx * 20, y + sy * 20); ctx.lineTo(x + sx * 4 - sy * 12, y + sy * 4 + sx * 12);
-      }
-      ctx.stroke();
-    }
     // As conexões: soltas bem à vista (entrada verde, saída laranja, com a
     // direção); encaixadas, um pontinho
     const ocupadas = new Set();
@@ -1391,6 +1623,23 @@ function quadro(agora = performance.now()) {
         ctx.fillStyle = cor;
         ctx.beginPath(); ctx.moveTo(x + Math.cos(k.t) * r * 2.2, y + Math.sin(k.t) * r * 2.2); ctx.lineTo(x + nx * r, y + ny * r); ctx.lineTo(x - nx * r, y - ny * r); ctx.closePath(); ctx.fill();
       }
+    }
+    if (setas.length) {
+      // (de longe, uma seta a cada 2, 4, 8... pontos da grade, e maior: sempre
+      // ~30 px na tela entre elas — antes a pista toda virava uma mancha amarela)
+      const pulo = Math.pow(2, Math.max(0, Math.ceil(Math.log2(30 / (110 * cam.zoom))))), k = pulo;
+      // (com contorno PRETO para destacar — pedido do usuário, 30/11; o caminho
+      // é o mesmo, desenhado 2 vezes. Por cima de tudo da pista, inclusive dos
+      // pontos de conexão; só as alças e os botões do bloco vêm depois)
+      const grossura = Math.max(5, 3 / cam.zoom);   // (amarelo ~3 px na tela; contorno ~1 px de cada lado)
+      ctx.beginPath();
+      for (const [x, y, sx, sy, sempre] of setas) {
+        if (pulo > 1 && !sempre && (Math.round(x / 110) % pulo || Math.round(y / 110) % pulo)) continue;
+        ctx.moveTo(x - sx * 26 * k, y - sy * 26 * k); ctx.lineTo(x + sx * 20 * k, y + sy * 20 * k);
+        ctx.moveTo(x + (sx * 4 + sy * 12) * k, y + (sy * 4 - sx * 12) * k); ctx.lineTo(x + sx * 20 * k, y + sy * 20 * k); ctx.lineTo(x + (sx * 4 - sy * 12) * k, y + (sy * 4 + sx * 12) * k);
+      }
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.9)"; ctx.lineWidth = grossura + Math.max(3, 2.2 / cam.zoom); ctx.stroke();
+      ctx.strokeStyle = "rgba(255, 196, 0, 1)"; ctx.lineWidth = grossura; ctx.stroke();
     }
     // A caixa do grupo e as alças
     if (marcados.size) {
@@ -1416,10 +1665,11 @@ function quadro(agora = performance.now()) {
           // o nome e o valor da alça embaixo do mouse (ou da que está andando)
           const ativa = arraste && arraste.tipo === "alca" ? arraste.alca : mouseNaTela ? alcaEm(...mouseNaTela) : null;
           if (ativa && ativa.param) {
-            const b = blocoPorId(ativa.bloco), v = b ? parametrosDoBloco(b.tipo, b.params)[ativa.param] : null;
+            const b = blocoPorId(ativa.bloco), cDef = b ? BLOCOS[b.tipo].params.find((x) => x.id === ativa.param) : null;
+            const v0 = b ? parametrosDoBloco(b.tipo, b.params)[ativa.param] : null, v = cDef && cDef.degraus && v0 !== null && v0 !== undefined ? degrauDe(cDef, v0) : v0;
             const aqui = alcasAgora().find((x) => x.param === ativa.param && x.bloco === ativa.bloco) || ativa;
             if (v !== null && v !== undefined) {
-              const texto = `${ativa.rotulo}: ${Number(v).toLocaleString("pt-BR")} ${ativa.unidade || ""}`.trim();
+              const texto = `${ativa.rotulo}: ${Number(v).toLocaleString("pt-BR")} ${cDef && cDef.degraus ? "" : ativa.unidade || ""}`.trim();
               ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
               const [sx, sy] = paraTela(...aqui.p);
               ctx.font = `600 ${13 * dpr}px system-ui, sans-serif`;
@@ -1453,13 +1703,7 @@ export function desenharCanhaoSimples(g, c, paleta) {
   g.save(); g.translate(c.de[0] + ux * L, c.de[1] + uy * L); g.rotate(a);
   g.fillStyle = "rgba(0, 0, 0, 0.35)"; g.beginPath(); g.ellipse(-20, 0, 150, 100, 0, 0, Math.PI * 2); g.fill();
   g.restore();
-  g.save(); g.translate(...c.de); g.rotate(a);
-  g.fillStyle = css(paleta.paredeLado); g.strokeStyle = css(paleta.paredeTopo); g.lineWidth = 8;
-  const r0 = (c.cano || 46) / 2 + 13, r1 = r0 + 14;
-  g.beginPath(); g.moveTo(-210, -r1); g.lineTo(0, -r0); g.lineTo(0, r0); g.lineTo(-210, r1); g.closePath(); g.fill(); g.stroke();
-  g.fillStyle = css(paleta.paredeTopo); g.beginPath(); g.arc(-210, 0, r1 * 0.62, 0, Math.PI * 2); g.fill();
-  g.fillRect(-22, -r0 - 10, 22, 2 * r0 + 20);
-  g.restore();
+  desenharCanhaoDeCima(g, c, paleta);   // (o mesmo canhão visto de cima das miniaturas — 30/11)
 }
 
 // (para conferir pelo console)
