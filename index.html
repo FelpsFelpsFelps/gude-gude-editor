@@ -1,0 +1,772 @@
+<!doctype html>
+<!--
+  GUDE GUDE · Editor de pistas (o editor EXTERNO, para o GitHub Pages).
+  Gerado por CORRIDA/externo/preparar.py a partir deste modelo: o estilo e o
+  editor vêm da página da corrida (cima/corrida.html), então ficam sempre
+  iguais aos do programa. Nada daqui fala com o computador do streamer, e
+  nada é salvo: a pista só volta pelo CÓDIGO que a pessoa guardou.
+-->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GUDE GUDE · Editor de pistas</title>
+<link rel="stylesheet" href="./icones/tabler-icons.min.css">
+<style>
+
+  /* ---------- Escala, cores e cartões (uma fonte só para a página toda) ----------
+     --k: escala da tela, calculada pelo corrida.js pela ALTURA da janela
+     (1080 px = 1; 720 px = 0,8 — não desce mais que isso, para continuar
+     legível). Letras, cartões e espaços usam calc(N * --k). */
+  :root {
+    --k: 1;
+    /* Letras */
+    --t-dica: calc(14px * var(--k));      /* dicas, cabeçalhos de coluna */
+    --t-base: calc(18px * var(--k));      /* Top 10, quedas, nomes na pista */
+    --t-hud: calc(22px * var(--k));       /* barra do topo, linhas do resultado */
+    --t-titulo: calc(30px * var(--k));    /* títulos do lobby e do resultado */
+    --t-contagem: calc(200px * var(--k)); /* contagem da porteira */
+    /* Espaços */
+    --borda-tela: calc(18px * var(--k));  /* distância da beirada da tela */
+    --vao: calc(10px * var(--k));
+    /* Cartões: 12 px nos cartões, 8 px nas linhas de dentro, fundo ~90% */
+    --raio-cartao: calc(12px * var(--k));
+    --raio-linha: calc(8px * var(--k));
+    --cartao: rgba(17, 21, 31, 0.9);
+    --borda: #2b3244;
+    --linha-fundo: #1b202b;
+    /* Cores, cada uma com um significado só */
+    --fundo: #0d1017;
+    --texto: #e8eaf2;
+    --apagado: #8b92a6;
+    --marca: #a78bfa;          /* roxo: marca, botões e elementos principais */
+    --marca-clara: #c4b5fd;
+    --ok: #6ee7a8;             /* verde: vivas, quem chegou, pontos ganhos */
+    --atencao: #fcd34d;        /* amarelo: pausa, entrada fechada, corrida de teste, confirmar */
+    --perigo: #fca5a5;         /* vermelho: quedas e parede da morte */
+    --lenta: #93c5fd;          /* azul: câmera lenta */
+    --sub: #fe3867;            /* rosa: sub/membro (a cor da bolinha 5) */
+    --ouro-fundo: #3a2f0b; --ouro-borda: #d4a52a; --ouro-texto: #fde68a;
+    --prata-fundo: #2a2e36; --prata-borda: #b9c0cc; --prata-texto: #e5e7eb;
+    --bronze-fundo: #33220f; --bronze-borda: #c27c3a; --bronze-texto: #f5c9a0;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--fundo);
+               color: var(--texto); font-family: "Segoe UI", system-ui, sans-serif; }
+  [hidden] { display: none !important; }
+  .ti { vertical-align: -0.14em; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; cursor: grab; }
+  canvas.arrastando { cursor: grabbing; }
+  .cartao { background: var(--cartao); border: 1px solid var(--borda); border-radius: var(--raio-cartao); }
+
+  /* ---------- Topo: vivas | tempo, sempre no mesmo lugar ----------
+     Embaixo, centralizados, os avisos que aparecem e somem (parede, pausa e
+     câmera lenta): eles nunca empurram a barra de cima para o lado */
+  #topo { position: fixed; top: var(--borda-tela); left: 50%; transform: translateX(-50%); display: flex;
+          flex-direction: column; align-items: center; gap: calc(8px * var(--k)); pointer-events: none; white-space: nowrap; }
+  .barra-topo { display: flex; align-items: stretch; overflow: hidden; }
+  .pilula { display: flex; align-items: center; gap: calc(8px * var(--k)); padding: calc(9px * var(--k)) calc(18px * var(--k));
+            font-size: var(--t-hud); font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .pilula:not([hidden]) ~ .pilula:not([hidden]) { border-left: 1px solid var(--borda); }
+  .pilula.vivas { color: var(--ok); }
+  /* Nome da pista: logo depois do tempo, menor e apagado (não disputa com
+     vivas/tempo); nome comprido corta com "…" */
+  .pilula.pista { font-size: var(--t-base); font-weight: 600; color: var(--apagado); padding-left: calc(14px * var(--k)); }
+  .pilula.pista .ti { color: var(--marca); }
+  /* Antes da largada (lobby e contagem) a barra tem só o nome da pista: aí
+     ele fica no tamanho normal da barra, para ler bem */
+  .barra-topo.so-pista .pilula.pista { font-size: var(--t-hud); color: var(--texto); padding-left: calc(18px * var(--k)); }
+  #nome-pista { max-width: calc(260px * var(--k)); overflow: hidden; text-overflow: ellipsis; }
+  /* pista da comunidade: o autor logo depois do nome, menor e apagado */
+  #autor-pista { max-width: calc(200px * var(--k)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+                 font-size: 0.8em; font-weight: 600; color: var(--apagado); margin-left: calc(8px * var(--k)); }
+  #vivas { display: inline-block; text-align: center; }
+  /* O símbolo das vivas: uma bolinha (com brilho, como as da pista) */
+  .bola-viva { width: 0.85em; height: 0.85em; border-radius: 50%; flex: none;
+               background: radial-gradient(circle at 35% 32%, #ecfdf5 0 12%, var(--ok) 40%, #059669 100%);
+               box-shadow: 0 0 10px rgba(110, 231, 168, 0.55); }
+  /* Os avisos de baixo: todos da mesma altura */
+  .avisos { display: flex; align-items: center; justify-content: center; gap: calc(8px * var(--k)); }
+  .avisos > * { height: calc(40px * var(--k)); display: flex; align-items: center; justify-content: center;
+                background: var(--cartao); border: 1px solid var(--borda); font-weight: 700; }
+  /* Parede da morte: só o tempo que falta (1:00 → 0:00), em vermelho */
+  .relogio-parede { gap: calc(6px * var(--k)); padding: 0 calc(14px * var(--k)); border-radius: 999px; font-size: var(--t-hud);
+                    color: var(--perigo); background: rgba(127, 29, 29, 0.55) !important; border-color: #b91c1c !important;
+                    font-variant-numeric: tabular-nums; }
+  /* Pausa e câmera lenta: bolinhas com o ícone */
+  .bolinha-aviso { width: calc(40px * var(--k)); border-radius: 50%; font-size: calc(22px * var(--k)); }
+  .bolinha-aviso.pausada { color: var(--atencao); border-color: rgba(251, 191, 36, 0.7) !important; background: rgba(66, 52, 10, 0.9) !important; }
+  .bolinha-aviso.lenta { color: var(--lenta); border-color: rgba(96, 165, 250, 0.7) !important; background: rgba(15, 33, 66, 0.9) !important; }
+
+  /* ---------- Coluna da esquerda: Top 10 e, embaixo, quem caiu ----------
+     A engrenagem fica do outro lado, então a coluna vai até embaixo; as
+     quedas só usam o espaço que sobra embaixo do Top 10 */
+  /* O Top 10 usa a MESMA letra das linhas do cartão final (--k-resultado,
+     22 px × escala): mais fácil de ler na live. Largura: LARGURA_DO_TOP10
+     (300) × a mesma escala (corrida.js usa esse número na visão "pista toda") */
+  #lateral { position: fixed; top: var(--borda-tela); left: var(--borda-tela); bottom: var(--borda-tela);
+             --kt: var(--k-resultado, var(--k));
+             width: calc(300px * var(--kt)); display: flex; flex-direction: column; gap: var(--vao); pointer-events: none; }
+  #top10 { flex: none; padding: calc(10px * var(--kt)); }
+  #top10 h2 { margin: 0 0 calc(6px * var(--kt)) calc(4px * var(--kt)); font-size: calc(15px * var(--kt)); color: var(--apagado); font-weight: 600;
+              display: flex; align-items: center; gap: 6px; text-transform: uppercase; letter-spacing: .6px; }
+  #top10 ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: calc(3px * var(--kt)); }
+  #top10 li { display: flex; gap: calc(8px * var(--kt)); padding: calc(3px * var(--kt)) calc(9px * var(--kt)); border-radius: var(--raio-linha);
+              font-size: calc(22px * var(--kt)); line-height: 1.3; border: 1px solid transparent; white-space: nowrap; overflow: hidden; }
+  #top10 li span:last-child { overflow: hidden; text-overflow: ellipsis; }
+  #top10 .posicao { width: 1.7em; flex: none; text-align: right; color: var(--apagado); font-variant-numeric: tabular-nums; }
+  .ouro { background: var(--ouro-fundo); border-color: var(--ouro-borda) !important; color: var(--ouro-texto); }
+  .prata { background: var(--prata-fundo); border-color: var(--prata-borda) !important; color: var(--prata-texto); }
+  .bronze { background: var(--bronze-fundo); border-color: var(--bronze-borda) !important; color: var(--bronze-texto); }
+  .ouro .posicao, .prata .posicao, .bronze .posicao { color: inherit !important; }
+  .e-sub { color: #ff8fb0; }  /* nome de sub/membro: rosa mais claro (o rosa forte é do dono) */
+  .e-mod { color: #4da3ff; }
+  .e-dono { color: #fe3867; font-weight: 700; }
+  /* Top 10: quem já terminou. Do 4º em diante, verde; o pódio (ouro, prata,
+     bronze) fica com a cor dele, mais acesa */
+  #top10 li.chegou { color: var(--ok); font-weight: 700; background: rgba(34, 197, 94, 0.14);
+                     border-color: rgba(110, 231, 168, 0.55); text-shadow: 0 0 8px rgba(110, 231, 168, 0.5); }
+  #top10 li.chegou .posicao { color: inherit; }
+  #top10 li.terminou { font-weight: 700; }
+  #top10 li.ouro.terminou { background: #6b520f; border-color: #fcd34d !important; color: #fff4b8;
+                            box-shadow: 0 0 14px rgba(251, 191, 36, 0.6); text-shadow: 0 0 8px rgba(253, 224, 71, 0.8); }
+  #top10 li.prata.terminou { background: #4a515e; border-color: #f1f5f9 !important; color: #ffffff;
+                             box-shadow: 0 0 14px rgba(226, 232, 240, 0.5); text-shadow: 0 0 8px rgba(241, 245, 249, 0.8); }
+  #top10 li.bronze.terminou { background: #5c3815; border-color: #f0a35c !important; color: #ffe0c2;
+                              box-shadow: 0 0 14px rgba(234, 140, 60, 0.55); text-shadow: 0 0 8px rgba(251, 176, 110, 0.8); }
+
+  /* Quem caiu (fica 4 s). A mais nova fica embaixo; se não couber,
+     as mais antigas saem (corrida.js). Mais leve que o Top 10: faixa
+     vermelha do lado, sem borda */
+  #quedas { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column-reverse;
+            align-items: flex-start; gap: calc(4px * var(--k)); }
+  #quedas div { display: flex; align-items: center; gap: calc(7px * var(--k)); padding: calc(5px * var(--k)) calc(12px * var(--k));
+                border-radius: var(--raio-linha); font-size: var(--t-base); background: var(--cartao);
+                border-left: calc(3px * var(--k)) solid var(--perigo); transition: opacity .5s;
+                flex: none; max-width: 100%; white-space: nowrap; }
+  #quedas div span { overflow: hidden; text-overflow: ellipsis; }
+  #quedas div .ti { color: var(--perigo); }
+  #quedas div.sumindo { opacity: 0; }
+
+  /* ---------- Abinha de controles da câmera (canto de baixo, direita) ---------- */
+  #gaveta { position: fixed; right: var(--borda-tela); bottom: var(--borda-tela); display: flex; flex-direction: column-reverse;
+            align-items: flex-end; gap: 8px; z-index: 5; }
+  #botao-gaveta { width: 48px; height: 48px; border-radius: 12px; font-size: 24px; justify-content: center; }
+  #controles { display: flex; flex-direction: column; gap: 4px; padding: 6px; width: max-content;
+               max-height: calc(100vh - 2 * var(--borda-tela) - 56px); overflow-y: auto; }
+  #controles > * { flex: none; }  /* janela baixa: rola, sem amassar os botões */
+  #controles button { justify-content: flex-start; font-size: 14px; padding: 6px 10px; gap: 6px; }
+  #controles button kbd { margin-left: auto; padding-left: 5px; }
+  #controles button { gap: 10px; }
+  #controles .dica-teclas { margin: 2px 2px 0; font-size: 12px; color: var(--apagado); line-height: 1.8; max-width: 190px; }
+  #controles .dica-teclas kbd { margin: 0 1px; }
+  button { font: inherit; color: var(--texto); background: var(--linha-fundo); border: 1px solid #333a4b; border-radius: 8px;
+           padding: 6px 11px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+  button:hover { border-color: var(--marca); }
+  button.ligado { border-color: var(--marca); color: var(--marca-clara); background: rgba(167, 139, 250, 0.12); }
+  kbd { font: 600 11px/1 Consolas, monospace; padding: 2px 5px; border-radius: 5px; border: 1px solid #333a4b;
+        color: var(--apagado); }
+
+  /* ---------- Telas grandes no meio (desligada, lobby, resultado) ---------- */
+  .centro { position: fixed; left: 50%; transform: translateX(-50%); text-align: center; }
+  #desligada { top: 40%; color: var(--apagado); font-size: var(--t-titulo); }
+  #desligada .ti { font-size: calc(70px * var(--k)); display: block; margin: 0 auto 10px; color: #4b5366; }
+  #carregando { top: 45%; color: var(--apagado); font-size: var(--t-base); }
+  /* CARREGANDO (pedido do usuário, 28/11): a tela inteira, como a desligada,
+     enquanto a pista e a física são montadas (numa pista longa, uns segundos).
+     A cor de fundo é a do terreno do tema (corrida.js) */
+  #tela-carregando { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center;
+                     justify-content: center; gap: calc(18px * var(--k)); color: var(--apagado); font-size: var(--t-titulo);
+                     letter-spacing: 4px; font-weight: 700; padding-bottom: 10vh; }
+  #tela-carregando[hidden] { display: none; }
+  #tela-carregando .rolando { position: relative; width: calc(150px * var(--k)); height: calc(84px * var(--k)); }
+  /* A BOLINHA 5 (sub/membro) rolando (29/11, pedido do usuário): a imagem da
+     skin gira (.giro) e a camada de luz/sombra fica parada por cima, igual à
+     bolinha da pista (luzDaBolinha) e à legenda do lobby. Só transform: o
+     navegador continua animando mesmo com a página ocupada montando a pista */
+  #tela-carregando .bola-carregando { position: absolute; left: 0; bottom: calc(6px * var(--k)); width: calc(64px * var(--k));
+                                      height: calc(64px * var(--k)); border-radius: 50%;
+                                      box-shadow: 0 0 16px var(--sub), 0 0 5px #ff8fab;
+                                      animation: rolar-lado 1.6s ease-in-out infinite alternate; }
+  #tela-carregando .bola-carregando .giro, #titulo-do-jogo .bola-carregando .giro { position: absolute; inset: 0; border-radius: 50%; background-color: var(--sub);
+                                            background-size: cover; background-position: center; background-repeat: no-repeat;
+                                            animation: girar 1.6s ease-in-out infinite alternate; }
+  #tela-carregando .bola-carregando.com-imagem .giro, #titulo-do-jogo .bola-carregando.com-imagem .giro { background-color: #11111b; /* FUNDO_DA_SKIN */ }
+  #tela-carregando .bola-carregando::after, #titulo-do-jogo .bola-carregando::after { content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+    background:
+      radial-gradient(circle at 33% 25%, rgba(255,255,255,0.75) 0, rgba(255,255,255,0.35) 4%, rgba(255,255,255,0) 8.5%),
+      radial-gradient(31% 22% at 40% 29%, rgba(255,255,255,0.32), rgba(255,255,255,0.1) 60%, rgba(255,255,255,0)),
+      linear-gradient(to bottom, rgba(0,0,0,0) 45%, rgba(0,0,0,0.22)),
+      radial-gradient(circle at 45% 41%, rgba(0,0,0,0) 0, rgba(0,0,0,0) 37%, rgba(0,0,0,0.22) 55%, rgba(0,0,0,0.5) 68%);
+    box-shadow: inset calc(-2px * var(--k)) calc(-2px * var(--k)) calc(3px * var(--k)) rgba(255,255,255,0.18),
+                inset 0 0 0 calc(3px * var(--k)) rgba(0, 0, 0, 0.45); }
+  #tela-carregando .rolando::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: calc(4px * var(--k));
+                                     border-radius: 2px; background: #333a4b; }
+  #tela-carregando .pontos span { animation: piscar 1.2s infinite; opacity: 0.2; }
+  #tela-carregando .pontos span:nth-child(2) { animation-delay: 0.2s; }
+  #tela-carregando .pontos span:nth-child(3) { animation-delay: 0.4s; }
+  @keyframes rolar-lado { from { transform: translateX(0); } to { transform: translateX(calc(86px * var(--k))); } }
+  @keyframes girar { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+  @keyframes piscar { 0%, 100% { opacity: 0.2; } 40% { opacity: 1; } }
+
+  /* Lobby: nome, chamada e contador no meio, em cima; os comandos numa
+     coluna à esquerda. As bolinhas esperam na largada, embaixo (corrida.js
+     deixa a câmera livre desses dois quadros) */
+  /* Largura: o que sobra no meio depois da coluna dos comandos (dos dois
+     lados, para continuar centralizado), sem encostar nela (a coluna ficou
+     mais larga com as bolinhas grandes das skins) */
+  /* Em cima dele fica a barra do topo (tempo e nome da pista) */
+  #lobby-centro { top: calc(var(--borda-tela) + 56px * var(--k)); width: min(calc(720px * var(--k)), calc(100vw - 900px * var(--k)));
+                  min-width: calc(360px * var(--k)); padding: calc(16px * var(--k)) calc(20px * var(--k)); }
+  #lobby-cores { position: fixed; top: var(--borda-tela); left: var(--borda-tela); padding: calc(16px * var(--k)) calc(20px * var(--k)); }
+  #lobby h1 { margin: 0; font-size: var(--t-titulo); letter-spacing: 1.5px; text-transform: uppercase; line-height: 1.15;
+              display: flex; align-items: center; justify-content: center; gap: 10px; }
+  #lobby h1 .ti { color: var(--marca); }
+  #lobby .chamada { margin: calc(12px * var(--k)) 0 0; font-size: var(--t-hud); line-height: 1.4; }
+  #lobby code { font: 600 0.95em Consolas, monospace; background: var(--linha-fundo); padding: 2px 0.4em;
+                border-radius: calc(6px * var(--k)); color: var(--marca-clara); }
+  #lobby-aviso { margin: calc(12px * var(--k)) 0 0; font-size: var(--t-hud); color: var(--atencao); font-weight: 600; }
+  #lobby .contagem { display: inline-flex; align-items: center; gap: 8px; margin-top: calc(12px * var(--k)); font-size: var(--t-hud);
+                     font-weight: 600; padding: calc(6px * var(--k)) calc(16px * var(--k)); border-radius: var(--raio-linha);
+                     background: var(--linha-fundo); font-variant-numeric: tabular-nums; }
+  /* As cores, uma embaixo da outra; a de sub/membro separada embaixo */
+  /* Cada linha: a bolinha GRANDE (para ver bem cada skin) e o comando do lado */
+  #lobby .skins { display: flex; flex-direction: column; gap: calc(10px * var(--k)); color: #c9cede; font-size: var(--t-hud); }
+  #lobby .skins > span { display: flex; align-items: center; gap: calc(14px * var(--k)); }
+  #lobby .skins .sub-separada { margin-top: calc(4px * var(--k)); padding-top: calc(12px * var(--k)); border-top: 1px solid var(--borda); }
+  #lobby .bola { display: inline-block; flex: none; width: calc(64px * var(--k)); height: calc(64px * var(--k)); border-radius: 50%;
+                 position: relative; overflow: hidden;
+                 box-shadow: inset 0 0 0 calc(3px * var(--k)) rgba(0, 0, 0, 0.45); }
+  /* O mesmo volume das bolinhas da pista (luzDaBolinha em corrida.js):
+     sombra nas bordas/embaixo, brilho em cima, reflexo pequeno e aro de luz
+     embaixo à direita. Camada por cima; a imagem da skin não muda */
+  #lobby .bola::after { content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+    background:
+      radial-gradient(circle at 33% 25%, rgba(255,255,255,0.75) 0, rgba(255,255,255,0.35) 4%, rgba(255,255,255,0) 8.5%),
+      radial-gradient(31% 22% at 40% 29%, rgba(255,255,255,0.32), rgba(255,255,255,0.1) 60%, rgba(255,255,255,0)),
+      linear-gradient(to bottom, rgba(0,0,0,0) 45%, rgba(0,0,0,0.22)),
+      radial-gradient(circle at 45% 41%, rgba(0,0,0,0) 0, rgba(0,0,0,0) 37%, rgba(0,0,0,0.22) 55%, rgba(0,0,0,0.5) 68%);
+    box-shadow: inset calc(-2px * var(--k)) calc(-2px * var(--k)) calc(3px * var(--k)) rgba(255,255,255,0.18),
+                inset 0 0 0 calc(3px * var(--k)) rgba(0, 0, 0, 0.45); }
+  /* Skin com imagem (CORRIDA/skins): a bolinha da legenda mostra a imagem,
+     recortada no círculo, no meio, sem esticar (igual à bolinha da pista) */
+  #lobby .bola.com-imagem { background-size: cover; background-position: center; background-repeat: no-repeat;
+                           background-color: #11111b !important; /* parte transparente: o fundo da skin (FUNDO_DA_SKIN em corrida.js) */ }
+  #lobby .bola.misturada { background: conic-gradient(#60a5fa 0 25%, #34d399 0 50%, #fbbf24 0 75%, #c084fc 0); }
+  /* Sub/membro: a linha inteira (bolinha, !corrida 5 e SUB/MEMBRO) na cor
+     da bolinha 5, brilhando. Acende mais quando um sub/membro entra */
+  #lobby-sub { color: #ff5c86; font-weight: 700; text-shadow: 0 0 10px rgba(254, 56, 103, 0.75); }
+  #lobby-sub code { color: inherit; background: rgba(254, 56, 103, 0.16); box-shadow: inset 0 0 0 1px rgba(254, 56, 103, 0.6); }
+  #lobby-sub .bola { box-shadow: inset 0 0 0 calc(3px * var(--k)) rgba(0, 0, 0, 0.45), 0 0 16px var(--sub), 0 0 5px #ff8fab; }
+  #lobby-sub.acendeu { animation: acender 1.2s ease-out; }
+  /* (29/11, pedido do usuário: SUB/MEMBRO embaixo do !corrida 5, em letra
+     menor — a legenda fica mais curta) */
+  #lobby-sub .sub-textos { display: flex; flex-direction: column; align-items: flex-start; gap: calc(5px * var(--k)); }
+  #lobby-sub .sub-rotulo { font-size: 0.72em; letter-spacing: 1px; line-height: 1; padding-left: 0.15em; }
+  @keyframes acender {
+    0% { color: #ffd1dd; text-shadow: 0 0 6px #fff, 0 0 22px var(--sub), 0 0 38px var(--sub); }
+    100% { color: #ff5c86; text-shadow: 0 0 10px rgba(254, 56, 103, 0.75); }
+  }
+
+  /* Voltar à seleção: canto de cima, à direita (só no lobby). Sai todo mundo:
+     com gente no lobby, pede o 2º clique (fica amarelo) */
+  #voltar-selecao, .botao-canto { position: fixed; top: var(--borda-tela); right: var(--borda-tela); z-index: 4;
+                    font-size: var(--t-base); font-weight: 600; padding: calc(9px * var(--k)) calc(16px * var(--k));
+                    border-radius: var(--raio-cartao); gap: calc(8px * var(--k)); background: var(--cartao); border-color: var(--borda); }
+  #voltar-selecao:hover, .botao-canto:hover { border-color: var(--marca); }
+  #salvar-pista { top: calc(var(--borda-tela) + 56px * var(--k)); }
+  #voltar-selecao .ti, .botao-canto .ti { color: var(--marca); }
+  .botao-canto:disabled { opacity: 0.45; cursor: default; }
+  #voltar-selecao.confirmar { background: #fbbf24; border-color: #fde68a; color: #1a1300; }
+  #voltar-selecao.confirmar .ti { color: inherit; }
+  #voltar-selecao:disabled { opacity: 0.45; cursor: default; }
+
+  /* ---------- Seleção de pistas (antes do lobby; sem nada atrás) ----------
+     Um cartão por pista de pistas.js, com o desenho dela e o nome */
+  #selecao, #pasta-comunidade { top: 50%; transform: translate(-50%, -50%); width: min(94vw, calc(1500px * var(--k)));
+             max-height: calc(100vh - 2 * var(--borda-tela)); display: flex; flex-direction: column; align-items: center; }
+  #selecao h1, #pasta-comunidade h1 { margin: 0; font-size: var(--t-titulo); letter-spacing: 1.5px; text-transform: uppercase;
+                display: flex; align-items: center; gap: 10px; }
+  #selecao h1 .ti, #pasta-comunidade h1 .ti { color: var(--marca); }
+  #selecao .chamada { margin: calc(8px * var(--k)) 0 0; font-size: var(--t-base); color: var(--apagado); }
+  #cartoes-pistas, #cartoes-comunidade { display: flex; flex-wrap: wrap; justify-content: center; gap: calc(20px * var(--k));
+                    margin-top: calc(24px * var(--k)); padding: 4px; overflow-y: auto; min-height: 0; }
+  .cartao-pista { flex-direction: column; align-items: stretch; gap: calc(12px * var(--k)); width: calc(300px * var(--k));
+                  padding: calc(14px * var(--k)); border-radius: var(--raio-cartao); background: var(--cartao);
+                  border: 2px solid var(--borda); font-size: var(--t-hud); font-weight: 700; transition: border-color .15s, transform .15s; }
+  .cartao-pista:hover:not(:disabled) { border-color: var(--marca); transform: translateY(-2px); }
+  .cartao-pista canvas.previa { position: static; width: 100%; height: calc(220px * var(--k)); border-radius: var(--raio-linha);
+                                background: #0a0d13; cursor: inherit; }
+  .cartao-pista .nome-da-pista { display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .cartao-pista .estado-da-pista { font-size: var(--t-dica); font-weight: 600; color: var(--marca-clara); min-height: 1.3em; }
+  /* A clicada: borda roxa acesa até o lobby abrir */
+  .cartao-pista.escolhida { border-color: var(--marca); box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.25); }
+  .cartao-pista:disabled { cursor: default; }
+  .cartao-pista:disabled:not(.escolhida) { opacity: 0.5; }
+
+  /* Contagem para a porteira abrir */
+  #contagem { top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+  #contagem-numero { font-size: var(--t-contagem); font-weight: 700; line-height: 1; color: #fff;
+                     text-shadow: 0 6px 30px rgba(0, 0, 0, 0.8); font-variant-numeric: tabular-nums; }
+
+  /* ---------- Resultado ----------
+     Véu: escurece a pista atrás do cartão (o HUD da corrida some no fim) */
+  #veu { position: fixed; inset: 0; background: rgba(5, 7, 12, 0.72); pointer-events: none; }
+  /* Largura: deixa sempre livre o canto da engrenagem (18 + 48 px de cada lado e folga) */
+  /* "Zoom" do cartão: --k-resultado (corrida.js, ZOOM_DO_RESULTADO) no lugar do --k */
+  #resultado { --k: var(--k-resultado, 1); --t-dica: calc(14px * var(--k)); --t-base: calc(18px * var(--k));
+               --t-hud: calc(22px * var(--k)); --t-titulo: calc(30px * var(--k));
+               --raio-cartao: calc(12px * var(--k)); --raio-linha: calc(8px * var(--k)); }
+  /* #resultado = as informações (vivas e pista) + o cartão, centralizados
+     juntos. O cartão continua com até 90% da altura (a lista não encolhe em
+     1080p); o conjunto nunca passa da tela */
+  #resultado { top: 50%; transform: translate(-50%, -50%); width: min(calc(960px * var(--k)), 94vw, calc(100vw - 170px));
+               max-height: calc(100vh - 2 * var(--borda-tela)); display: flex; flex-direction: column; align-items: stretch;
+               gap: calc(10px * var(--k)); }
+  #resultado-info { flex: none; display: flex; justify-content: center; gap: calc(12px * var(--k)); }
+  #resultado-info > span { display: flex; align-items: baseline; gap: calc(10px * var(--k)); padding: calc(7px * var(--k)) calc(18px * var(--k));
+                           font-size: var(--t-hud); font-weight: 700; white-space: nowrap; min-width: 0; }
+  #resultado-info .rotulo { font-size: var(--t-dica); font-weight: 600; color: var(--apagado); text-transform: uppercase; letter-spacing: .6px; }
+  #resultado-info > span { align-items: center; }
+  #resultado-info .ti { color: var(--marca); }
+  #resultado-info .vivas-fim { color: var(--ok); font-variant-numeric: tabular-nums; }
+  #resultado-pista { overflow: hidden; text-overflow: ellipsis; max-width: calc(420px * var(--k)); }
+  /* pista da comunidade: o autor logo ao lado do nome (como na barra do topo) */
+  #resultado-autor { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: calc(240px * var(--k));
+                     font-size: 0.78em; font-weight: 600; color: var(--apagado); margin-left: calc(8px * var(--k)); }
+  #resultado-cartao { min-height: 0; max-height: 90vh;
+               padding: calc(22px * var(--k)) calc(26px * var(--k)); background: rgba(13, 16, 23, 0.94);
+               display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
+               /* As colunas (a mesma largura no cabeçalho e nas linhas) */
+               --c-pos: calc(68px * var(--k)); --c-total: calc(100px * var(--k));
+               --c-ganhou: calc(100px * var(--k)); --c-tempo: calc(120px * var(--k)); --c-vao: calc(16px * var(--k)); }
+  #resultado h1 { margin: 0 0 calc(12px * var(--k)); font-size: var(--t-titulo); letter-spacing: 1px; display: flex;
+                  align-items: center; justify-content: center; gap: 10px; }
+  #resultado h1 .ti { color: var(--ouro-borda); }
+  /* Aviso embaixo do título: corrida de teste / calculando / sem pontos */
+  #resultado-nota { margin: calc(-4px * var(--k)) 0 calc(12px * var(--k)); text-align: center; font-size: var(--t-dica); color: var(--atencao); }
+  #resultado-nota.calculando { color: var(--apagado); }
+  #cabecalho-resultado, .resultado li { display: flex; align-items: baseline; gap: var(--c-vao); }
+  #cabecalho-resultado { flex: none; padding: 0 calc(14px * var(--k)) calc(8px * var(--k)); font-size: var(--t-dica); color: var(--apagado);
+                         text-transform: uppercase; letter-spacing: .6px; border-bottom: 1px solid var(--borda); }
+  /* Rola sozinha; se você mexer (rodinha ou arrastar a barra), para e fica com você.
+     A beirada de cima e a de baixo somem aos poucos: a linha não "entra" por
+     baixo do cabeçalho de repente */
+  #rolagem { overflow-y: auto; text-align: left; scrollbar-color: #4b5366 transparent; padding-top: calc(8px * var(--k));
+             -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 calc(10px * var(--k)), #000 calc(100% - 14px * var(--k)), transparent 100%);
+                     mask-image: linear-gradient(to bottom, transparent 0, #000 calc(10px * var(--k)), #000 calc(100% - 14px * var(--k)), transparent 100%); }
+  .resultado { list-style: none; margin: 0; padding: 0 0 calc(10px * var(--k)); display: flex; flex-direction: column; gap: calc(3px * var(--k)); }
+  .resultado li { padding: calc(6px * var(--k)) calc(14px * var(--k)); border-radius: var(--raio-linha); font-size: var(--t-hud);
+                  border: 1px solid transparent; white-space: nowrap; overflow: hidden; }
+  /* Posição: coluna de largura fixa (cabe "5000º"), número no meio dela; os
+     nomes começam sempre no mesmo lugar */
+  .resultado .posicao, #cabecalho-resultado .posicao { width: var(--c-pos); flex: none; text-align: center; color: var(--apagado);
+                                                       font-variant-numeric: tabular-nums; }
+  .resultado .nome, #cabecalho-resultado .nome { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* Pontos: o total (alinhado à direita, um embaixo do outro) e, logo depois,
+     o "+ganhou" em verde, menor. O título "Pontos" fica em cima do total */
+  .resultado .pontos, #cabecalho-resultado .pontos { width: calc(var(--c-total) + var(--c-ganhou)); flex: none; display: flex;
+                                                     align-items: baseline; font-variant-numeric: tabular-nums; }
+  /* Cabeçalho: "Nome" à esquerda; "#", "Pontos" e "Tempo" no meio da coluna deles */
+  #cabecalho-resultado .nome { text-align: left; }
+  #cabecalho-resultado .pontos { justify-content: center; }
+  .resultado .total { width: var(--c-total); flex: none; text-align: right; }
+  .resultado .ganhou { width: var(--c-ganhou); flex: none; padding-left: calc(10px * var(--k)); font-size: 0.82em; color: var(--ok); }
+  .resultado .ganhou.zero, .resultado .sem-pontos { color: var(--apagado); }
+  .resultado .tempo, #cabecalho-resultado .tempo { width: var(--c-tempo); flex: none; text-align: center; color: var(--apagado);
+                                                   font-variant-numeric: tabular-nums; }
+  .resultado li.ouro .posicao, .resultado li.prata .posicao, .resultado li.bronze .posicao,
+  .resultado li.ouro .tempo, .resultado li.prata .tempo, .resultado li.bronze .tempo,
+  .resultado li.ouro .ganhou, .resultado li.prata .ganhou, .resultado li.bronze .ganhou { color: inherit; }
+  /* Sem pontos ("—", "+0"): sempre apagado, até no pódio */
+  .resultado li .ganhou.zero, .resultado li .sem-pontos { color: var(--apagado); }
+  /* Pontos chegando: uma barrinha que pulsa no lugar do número */
+  .resultado .esperando::before { content: ""; display: inline-block; width: 2.6em; height: 0.5em; border-radius: 99px;
+                                  background: currentColor; opacity: 0.22; vertical-align: 0.1em; animation: pulsar 1s ease-in-out infinite alternate; }
+  @keyframes pulsar { to { opacity: 0.45; } }
+  @media (prefers-reduced-motion: reduce) { .resultado .esperando::before { animation: none; } }
+  #nao-terminaram-titulo { display: flex; align-items: center; gap: 8px; margin: calc(14px * var(--k)) 0 calc(6px * var(--k));
+                           padding-left: calc(14px * var(--k)); color: var(--perigo); font-size: var(--t-base); font-weight: 600; }
+  #nao-terminaram { color: var(--apagado); font-size: var(--t-base); line-height: 1.7; padding: 0 calc(14px * var(--k)) calc(10px * var(--k)); }
+  #ninguem { color: var(--perigo); font-size: var(--t-hud); margin: 8px 0; text-align: center; }
+
+  /* Largar: embaixo, no meio da tela (o lobby deixa esse espaço livre) */
+  #barra-largar { position: fixed; left: 50%; bottom: var(--borda-tela); transform: translateX(-50%); z-index: 4; }
+  #botao-largar { font-size: var(--t-hud); font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase;
+                  padding: calc(12px * var(--k)) calc(44px * var(--k)); border-radius: var(--raio-cartao); gap: 10px; background: #6d28d9;
+                  border-color: var(--marca); color: #fff; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55); transition: background .15s, color .15s; }
+  #botao-largar:hover { filter: brightness(1.12); }
+  /* Entrar (ao lado do Largar): o canal entra na corrida, na cor do nome dele */
+  #barra-largar { display: flex; gap: calc(14px * var(--k)); }
+  #barra-largar[hidden] { display: none; }
+  #botao-entrar { font-size: var(--t-hud); font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase;
+                  padding: calc(12px * var(--k)) calc(36px * var(--k)); border-radius: var(--raio-cartao); gap: 10px; background: #b5193f;
+                  border-color: #fe3867; color: #fff; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55); }
+  #botao-entrar:hover { filter: brightness(1.12); }
+  #botao-entrar:disabled { opacity: 0.45; cursor: default; filter: none; }
+  #botao-largar:disabled { opacity: 0.45; cursor: default; filter: none; }
+  /* Esperando o 2º clique: amarelo (o texto não muda) */
+  button.confirmar, #botao-largar.confirmar { background: #fbbf24; border-color: #fde68a; color: #1a1300; }
+
+  /* ---------- Embaixo: SEGUINDO e a barra do TESTE ---------- */
+  #rodape { position: fixed; left: 50%; bottom: var(--borda-tela); transform: translateX(-50%); z-index: 4; display: flex;
+            flex-direction: column; align-items: center; gap: calc(8px * var(--k)); max-width: calc(100vw - 160px); pointer-events: none; }
+  #rodape > * { pointer-events: auto; }
+  #seguindo { display: flex; align-items: center; gap: calc(8px * var(--k)); padding: calc(7px * var(--k)) calc(10px * var(--k)) calc(7px * var(--k)) calc(16px * var(--k));
+              font-size: var(--t-hud); font-weight: 700; letter-spacing: .5px; white-space: nowrap; max-width: 100%; }
+  #seguindo .ti { color: var(--marca); }
+  #seguindo-nome { color: var(--marca-clara); overflow: hidden; text-overflow: ellipsis; }
+  #seguindo button { font-size: var(--t-dica); margin-left: calc(6px * var(--k)); }
+  #teste-barra { display: flex; align-items: center; gap: 10px; padding: 8px 12px; font-size: 14px; flex-wrap: wrap; justify-content: center; }
+  #teste-barra .teste-titulo { font-weight: 800; letter-spacing: 1px; color: var(--atencao); }
+  #teste-barra label { display: inline-flex; align-items: center; gap: 6px; }
+  #teste-barra input { width: 70px; font: inherit; color: var(--texto); background: var(--linha-fundo); border: 1px solid #333a4b;
+                       border-radius: 6px; padding: 4px 6px; }
+  #teste-barra button { font-size: 14px; padding: 7px 12px; }
+  #teste-barra button.principal { background: #6d28d9; border-color: var(--marca); color: #fff; font-weight: 700; }
+  #teste-barra button:disabled { opacity: 0.45; cursor: default; }
+  /* No TESTE, o cartão do resultado deixa espaço para a barra de baixo */
+  body.em-teste #resultado { top: calc(50% - 45px); max-height: calc(100vh - 2 * var(--borda-tela) - 120px); }
+
+  /* ---------- Seleção: pistas do editor e o botão do editor ---------- */
+  .cartao-pista .etiqueta-pista { font-size: var(--t-dica); font-weight: 600; color: var(--apagado); margin-top: calc(-8px * var(--k)); }
+  .cartao-pista.com-problema .estado-da-pista { color: var(--perigo); }
+  #abrir-editor { margin-top: calc(18px * var(--k)); font-size: var(--t-base); font-weight: 600; padding: calc(9px * var(--k)) calc(18px * var(--k));
+                  border-radius: var(--raio-cartao); background: var(--cartao); border-color: var(--borda); flex: none; }
+  #abrir-editor .ti { color: var(--marca); }
+  /* A versão do jogo (cima/versao.js), embaixo da seleção, com o FELPS do lado (30/11) */
+  #linha-da-versao { margin: calc(10px * var(--k)) 0 0; font-size: var(--t-dica); color: var(--apagado); }
+  /* O nome do jogo em cima de tudo na seleção de pistas (30/11, pedido do usuário) */
+  #titulo-do-jogo { margin: 0 0 calc(12px * var(--k)); font-size: calc(76px * var(--k)); font-weight: 900; letter-spacing: 5px;
+                    line-height: 1; color: #fff; display: flex; align-items: center; justify-content: center; gap: calc(24px * var(--k)); }
+  /* a bolinha do CARREGANDO dos dois lados do nome (30/11, pedido do usuário), girando no lugar */
+  #titulo-do-jogo .bola-carregando { position: relative; flex: none; width: calc(62px * var(--k)); height: calc(62px * var(--k)); border-radius: 50%;
+                                     box-shadow: 0 0 16px var(--sub), 0 0 5px #ff8fab; }
+  #titulo-do-jogo .bola-carregando .giro { animation: balancar 3.2s ease-in-out infinite alternate; }
+  #titulo-do-jogo .bola-carregando:last-child .giro { animation-direction: alternate-reverse; }
+  @keyframes balancar { from { transform: rotate(-14deg); } to { transform: rotate(14deg); } }
+
+  /* ---------- PISTA DA COMUNIDADE (29/11, pedido do usuário) ----------
+     O cartão da seleção abre só a caixa de colar (sem nenhuma informação da
+     pista); o painel confere; com o OK do painel, o cartão da pista aparece
+     aqui para todos, com o 2º OK (abre o lobby) e Cancelar */
+  .cartao-pista.comunidade .icone-comunidade { width: 100%; height: calc(220px * var(--k)); border-radius: var(--raio-linha);
+                                               background: #0a0d13; display: flex; align-items: center; justify-content: center;
+                                               font-size: calc(72px * var(--k)); color: var(--marca); }
+  .cartao-pista.comunidade { border-style: dashed; }
+  /* a PASTA da comunidade (30/11, pedido do usuário): o "+" para colar um
+     código e as pistas do pessoal que você salvou */
+  #pasta-voltar { margin-top: calc(18px * var(--k)); font-size: var(--t-base); font-weight: 600; padding: calc(9px * var(--k)) calc(18px * var(--k));
+                  border-radius: var(--raio-cartao); background: var(--cartao); border-color: var(--borda); flex: none; }
+  #pasta-voltar .ti { color: var(--marca); }
+  #pasta-vazia { margin: calc(14px * var(--k)) 0 0; font-size: var(--t-base); color: var(--apagado); }
+  #colar-comunidade, #comunidade-tela { top: 50%; transform: translate(-50%, -50%); padding: calc(22px * var(--k)) calc(26px * var(--k));
+                                        display: flex; flex-direction: column; align-items: center; gap: calc(14px * var(--k)); }
+  #colar-comunidade { width: min(90vw, calc(720px * var(--k))); }
+  #colar-comunidade h1, #comunidade-tela .rotulo { margin: 0; font-size: var(--t-hud); letter-spacing: 1.5px; text-transform: uppercase;
+                                                    display: flex; align-items: center; gap: 10px; color: var(--marca-clara); }
+  #colar-campo { width: 100%; height: calc(120px * var(--k)); resize: none; font: inherit; font-size: var(--t-dica);
+                 font-family: ui-monospace, Consolas, monospace; color: var(--texto); background: #0a0d13;
+                 border: 1px solid var(--borda); border-radius: var(--raio-linha); padding: calc(10px * var(--k)); word-break: break-all; }
+  #colar-campo:focus { outline: none; border-color: var(--marca); }
+  #colar-situacao { margin: 0; font-size: var(--t-base); color: var(--apagado); min-height: 1.4em; }
+  #comunidade-tela { width: min(90vw, calc(820px * var(--k))); }
+  #comunidade-nome { margin: 0; font-size: var(--t-titulo); font-weight: 800; overflow-wrap: anywhere; }
+  #comunidade-autor { margin: calc(-8px * var(--k)) 0 0; font-size: var(--t-hud); color: var(--apagado); overflow-wrap: anywhere; }
+  #comunidade-previa { position: static; width: 100%; height: calc(380px * var(--k)); border-radius: var(--raio-linha);
+                       background: #0a0d13; cursor: default; }
+  #comunidade-detalhes { margin: 0; font-size: var(--t-base); color: var(--apagado); }
+  .botoes-comunidade { display: flex; gap: calc(12px * var(--k)); }
+  .botoes-comunidade button { font-size: var(--t-base); font-weight: 600; padding: calc(9px * var(--k)) calc(18px * var(--k));
+                              border-radius: var(--raio-cartao); gap: calc(8px * var(--k)); }
+  .botoes-comunidade button.principal { background: var(--marca); border-color: var(--marca); color: #140c2b; }
+  .botoes-comunidade button:disabled { opacity: 0.45; cursor: default; }
+
+  /* ---------- Editor de pistas (só a página que abriu; ver editor.js) ----------
+     Tamanhos fixos em px (é uma tela de trabalho, não vai para a live) */
+  #editor { position: fixed; inset: 0; z-index: 10; background: var(--fundo); font-size: 14px; }
+  #editor button { font-size: 14px; padding: 7px 12px; }
+  #editor button.principal { background: #6d28d9; border-color: var(--marca); color: #fff; font-weight: 700; }
+  #editor button.perigo { color: var(--perigo); }
+  #editor button:disabled { opacity: 0.45; cursor: default; }
+  #editor button.confirmar { background: #fbbf24; border-color: #fde68a; color: #1a1300; }
+  #editor h2 { margin: 0 0 6px; font-size: 17px; display: flex; align-items: center; gap: 6px; }
+  #editor h2 .ti { color: var(--marca); }
+  #editor h3 { margin: 16px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--apagado); }
+  .ed-dica { color: var(--apagado); font-size: 12.5px; line-height: 1.45; margin: 4px 0 8px; }
+  .ed-alerta { background: rgba(66, 52, 10, 0.95); border: 1px solid rgba(251, 191, 36, 0.7); color: var(--atencao);
+               padding: 10px 14px; border-radius: 10px; margin: 8px 0; font-weight: 600; }
+
+  /* Minhas pistas */
+  #ed-lista { position: absolute; inset: 0; overflow-y: auto; padding: 22px 28px; }
+  .ed-lista-topo { display: flex; align-items: center; gap: 14px; }
+  .ed-lista-topo h1 { margin: 0 auto 0 0; font-size: 24px; display: flex; align-items: center; gap: 10px; text-transform: uppercase; letter-spacing: 1px; }
+  .ed-lista-topo h1 .ti { color: var(--marca); }
+  #ed-cartoes { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 14px; }
+  .ed-vazio { color: var(--apagado); font-size: 16px; }
+  .ed-cartao { width: 270px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+  .ed-cartao canvas.ed-previa-pista { position: static; width: 100%; height: 170px; border-radius: 8px; background: #0a0d13; cursor: default; }
+  .ed-cartao-nome { font-size: 17px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ed-cartao-info { color: var(--apagado); font-size: 12.5px; }
+  .ed-cartao-ok { color: var(--ok); font-size: 13px; font-weight: 600; }
+  .ed-cartao-erro { color: var(--perigo); font-size: 13px; font-weight: 600; }
+  .ed-cartao-acoes { display: flex; gap: 6px; flex-wrap: nowrap; margin-top: 4px; }
+  .ed-cartao-acoes button { flex: 1 1 0; min-width: 0; padding-left: 6px; padding-right: 6px; justify-content: center; white-space: nowrap; font-size: 13px; }
+  .ed-teclas { font-size: 12px; color: var(--apagado); white-space: nowrap; }
+  .ed-opcoes { display: flex; flex-wrap: wrap; gap: 4px; }
+  .ed-opcoes button { flex: 1 1 auto; padding: 4px 8px; font-size: 12.5px; border-radius: 7px; }
+  .ed-opcoes button.escolhida { background: rgba(167, 139, 250, 0.28); border-color: var(--marca); color: var(--texto); }
+
+  /* Construção: barra em cima, biblioteca à esquerda, painel à direita, a
+     área de construção no meio (o canvas ocupa a tela toda, por baixo) */
+  #ed-construcao canvas#ed-tela { cursor: default; }
+  #ed-construcao canvas#ed-tela.arrastando { cursor: grabbing; }
+  #ed-construcao canvas#ed-tela.desenhando { cursor: crosshair; }
+  .ed-peca.ativa { border-color: var(--marca); background: rgba(167, 139, 250, 0.16); box-shadow: 0 0 0 2px rgba(167, 139, 250, 0.3); }
+  #editor button.teste { color: var(--atencao); border-color: rgba(251, 191, 36, 0.6); font-weight: 700; letter-spacing: .5px; }
+  .ed-numero { width: 100%; font: inherit; color: var(--texto); background: var(--linha-fundo); border: 1px solid #333a4b;
+               border-radius: 6px; padding: 5px 8px; }
+  body.ed-soltando, body.ed-soltando * { cursor: copy !important; }
+  #ed-barra { position: fixed; top: 10px; left: 10px; right: 10px; display: flex; align-items: center; gap: 10px; padding: 8px 10px; z-index: 2; }
+  #ed-autor-campo { flex: 0 1 200px; min-width: 110px; font: 600 15px "Segoe UI", system-ui, sans-serif; color: var(--texto);
+                    background: var(--linha-fundo); border: 1px solid #333a4b; border-radius: 8px; padding: 7px 10px; }
+  #ed-nome { flex: 1; min-width: 140px; max-width: 360px; font: 600 15px "Segoe UI", system-ui, sans-serif; color: var(--texto);
+             background: var(--linha-fundo); border: 1px solid #333a4b; border-radius: 8px; padding: 7px 10px; }
+  #ed-nome:focus, #ed-autor-campo:focus { outline: none; border-color: var(--marca); }
+  #ed-tema { gap: 8px; font-weight: 600; letter-spacing: .3px; }
+  #ed-tema b { color: var(--marca-clara); }
+  #ed-tema-amostra { width: 18px; height: 18px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.35); flex: none; }
+  #ed-temas { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 5; display: grid;
+              grid-template-columns: repeat(3, 170px); gap: 10px; padding: 12px; box-shadow: 0 12px 40px rgba(0,0,0,0.6); }
+  .ed-tema-opcao { flex-direction: column; align-items: stretch; gap: 6px; padding: 6px; font-weight: 600; border-width: 2px; }
+  .ed-tema-opcao canvas.ed-tema-previa { position: static; width: 100%; height: 92px; border-radius: 6px; cursor: inherit; }
+  .ed-tema-opcao.escolhido { border-color: var(--marca); box-shadow: 0 0 0 2px rgba(167, 139, 250, 0.35); }
+  #ed-situacao { font-weight: 600; cursor: pointer; white-space: nowrap; }
+  #ed-situacao.ok { color: var(--ok); }
+  #ed-situacao.erro { color: var(--perigo); }
+  #ed-nao-salvo { color: var(--atencao); font-size: 12.5px; white-space: nowrap; }
+  /* Pista da comunidade no editor: nome e autor com cadeado (nunca mudam);
+     os blocos ficam travados até "Destravar para ajustar" */
+  #ed-nome[readonly] { color: var(--apagado); cursor: default; }
+  #ed-autor { color: var(--apagado); font-size: 13.5px; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+  #ed-travada { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 700; color: #1a1300;
+                background: var(--atencao); border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+  #ed-versao { color: var(--apagado); font-size: 13px; }
+  #ed-destravar { white-space: nowrap; flex: none; }
+  .ed-espaco { flex: 1; }
+  #ed-bloqueio-construcao { position: fixed; top: 70px; left: 50%; transform: translateX(-50%); z-index: 3; max-width: 640px; text-align: center; }
+  #ed-biblioteca { position: fixed; top: 66px; left: 10px; bottom: 10px; width: 236px; overflow-y: auto; padding: 12px; z-index: 2; }
+  .ed-grupo + .ed-grupo { margin-top: 4px; }
+  .ed-grupo-cabeca { display: flex; align-items: center; gap: 6px; width: 100%; margin: 6px 0 4px; padding: 7px 6px; border: 0; border-radius: 7px;
+                     background: rgba(255, 255, 255, 0.04); color: var(--apagado); font: inherit; font-size: 12px; font-weight: 700;
+                     text-transform: uppercase; letter-spacing: .6px; cursor: pointer; text-align: left; }
+  .ed-grupo-cabeca:hover { background: rgba(167, 139, 250, 0.12); color: var(--texto, #e5e7eb); }
+  .ed-grupo-cabeca > span:first-child { flex: 1; }
+  .ed-grupo-conta { font-size: 11px; opacity: .7; }
+  .ed-grupo-cabeca .ti { transition: transform .15s; }
+  .ed-grupo.fechado .ed-grupo-cabeca .ti { transform: rotate(-90deg); }
+  .ed-grupo.fechado .ed-grupo-pecas { display: none; }
+  .ed-arrastavel { cursor: ew-resize; user-select: none; touch-action: none; }
+  .ed-arrastavel .ed-parametro-nome { text-decoration: underline dotted rgba(196, 181, 253, 0.6); text-underline-offset: 3px; }
+  .ed-peca { display: flex; align-items: center; gap: 10px; padding: 6px; border-radius: 8px; border: 1px solid var(--borda);
+             background: var(--linha-fundo); margin-bottom: 6px; cursor: grab; user-select: none; touch-action: none; }
+  .ed-peca:hover { border-color: var(--marca); }
+  .ed-peca canvas.ed-previa-peca { position: static; flex: none; width: 64px; height: 52px; border-radius: 6px; background: #0a0d13; cursor: inherit; }
+  .ed-peca-textos { min-width: 0; }
+  .ed-peca-nome { font-weight: 700; font-size: 13.5px; display: flex; align-items: center; gap: 3px; flex-wrap: wrap; }
+  .ed-peca-nome .ti { color: var(--marca); }
+  .ed-peca-funcao { color: var(--apagado); font-size: 12px; line-height: 1.3; }
+  .ed-etiqueta { font-size: 10px; font-weight: 700; text-transform: uppercase; padding: 1px 5px; border-radius: 5px; margin-left: 4px; }
+  #ed-painel { position: fixed; top: 66px; right: 10px; bottom: 10px; width: 290px; overflow-y: auto; padding: 14px; z-index: 2; }
+  .ed-funcao { color: var(--marca-clara); font-weight: 600; font-size: 13px; }
+  .ed-descricao { line-height: 1.45; margin: 8px 0; }
+  .ed-origem { color: var(--apagado); font-size: 12.5px; margin: 0 0 10px; }
+  .ed-parametro { display: flex; flex-direction: column; gap: 4px; margin: 12px 0; }
+  .ed-parametro-cabeca { display: flex; justify-content: space-between; gap: 8px; }
+  .ed-parametro-nome { font-weight: 600; }
+  .ed-parametro-valor { color: var(--marca-clara); font-variant-numeric: tabular-nums; }
+  .ed-parametro input[type=range] { width: 100%; accent-color: #8b5cf6; }
+  .ed-acoes { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
+  .ed-acoes button { justify-content: center; }
+  .ed-conexoes, .ed-problemas, .ed-ajuda { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+  .ed-conexoes li, .ed-problemas li { line-height: 1.4; padding: 6px 8px; border-radius: 8px; background: var(--linha-fundo); }
+  .ed-conexoes .ok, .ed-problemas .ok { color: var(--ok); }
+  .ed-conexoes .erro, .ed-problemas .erro { color: var(--perigo); }
+  .ed-problemas .aviso, .ed-conexoes .aviso { color: var(--atencao); }
+  .ed-conexoes .livre { color: #c9cede; }
+  .ed-problemas .clicavel { cursor: pointer; }
+  .ed-problemas .clicavel:hover { outline: 1px solid var(--borda); }
+  .ed-ajuda li { color: #c9cede; line-height: 1.4; padding-left: 12px; position: relative; }
+  .ed-ajuda li::before { content: "•"; position: absolute; left: 0; color: var(--marca); }
+  #ed-ferramentas { position: fixed; bottom: 18px; left: calc(256px + (100vw - 256px - 310px) / 2); transform: translateX(-50%);
+                    display: flex; align-items: center; gap: 10px; padding: 7px 10px; z-index: 2; white-space: nowrap; }
+  .ed-chave { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .ed-chave input { accent-color: #8b5cf6; }
+  #ed-espaco { font: inherit; color: var(--texto); background: var(--linha-fundo); border: 1px solid #333a4b; border-radius: 6px; padding: 4px 6px; }
+  .ed-sep { width: 1px; align-self: stretch; background: var(--borda); }
+  #ed-recados { position: fixed; top: 74px; left: calc(256px + (100vw - 256px - 310px) / 2); transform: translateX(-50%); z-index: 4;
+                display: flex; flex-direction: column; gap: 6px; align-items: center; pointer-events: none; width: min(620px, calc(100vw - 600px)); }
+  .ed-recado { background: rgba(17, 21, 31, 0.97); border: 1px solid var(--borda); border-radius: 10px; padding: 8px 14px; font-weight: 600;
+               box-shadow: 0 8px 24px rgba(0,0,0,0.5); transition: opacity .5s; text-align: center; }
+  .ed-recado.ok { color: var(--ok); border-color: rgba(110, 231, 168, 0.5); }
+  .ed-recado.aviso { color: var(--atencao); border-color: rgba(251, 191, 36, 0.6); }
+  .ed-recado.erro { color: var(--perigo); border-color: #b91c1c; }
+  .ed-recado.sumindo { opacity: 0; }
+  /* etiqueta e aviso do modo */
+  .etiqueta-modo { font-size: 13px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; color: var(--marca-clara);
+    border: 1px solid var(--marca); border-radius: 6px; padding: 2px 8px; margin-left: 8px; vertical-align: middle; }
+  #aviso-modo { top: 18px; transform: translateX(-50%); left: 50%; position: fixed; z-index: 20; padding: 10px 16px; max-width: 640px; text-align: center; }
+  /* o editor de cima: a biblioteca embaixo, na horizontal (imagem e nome) */
+  #ed-construcao #ed-biblioteca { top: auto; bottom: 10px; left: 10px; right: 10px; width: auto; height: 152px; padding: 6px 10px 8px;
+    display: flex; flex-direction: column; gap: 6px; overflow: hidden; }
+  .ed-abas { display: flex; gap: 4px; flex: none; }
+  .ed-aba { padding: 4px 12px; border-radius: 7px; font-size: 12.5px; font-weight: 700; letter-spacing: .3px; text-transform: uppercase;
+    background: transparent; border: 1px solid transparent; color: var(--apagado); }
+  .ed-aba:hover { color: var(--texto); background: rgba(167, 139, 250, 0.10); }
+  .ed-aba.aberta { color: var(--texto); background: rgba(167, 139, 250, 0.22); border-color: var(--marca); }
+  .ed-pecas-h { display: flex; gap: 8px; overflow-x: auto; overflow-y: hidden; flex: 1; align-items: stretch; }
+  .ed-pecas-h .ed-peca-h[hidden] { display: none; }
+  #ed-construcao #ed-painel { bottom: 172px; }
+  #ed-construcao #ed-painel[hidden] { display: none; }
+  #ed-lista-situacao { position: fixed; top: 66px; left: 50%; transform: translateX(-50%); z-index: 6; max-width: 560px; max-height: 50vh; overflow-y: auto; padding: 10px; }
+  .ed-peca-h { flex: none; width: 104px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px; border-radius: 9px;
+    border: 1px solid var(--borda); background: var(--linha-fundo); cursor: grab; user-select: none; touch-action: none; }
+  .ed-peca-h:hover { border-color: var(--marca); background: rgba(167, 139, 250, 0.12); }
+  .ed-peca-h canvas.ed-previa-h { position: static; width: 90px; height: 66px; border-radius: 6px; cursor: inherit; }
+  .ed-peca-h-nome { font-size: 12.5px; font-weight: 700; text-align: center; line-height: 1.15; }
+  #ed-construcao #ed-ferramentas { bottom: 172px; left: 50%; }
+  #ed-construcao #ed-recados { left: 50%; top: 110px; }
+  .ed-conexoes .livre, .ed-problemas .livre { color: #c9cede; }
+  .ed-sequencia { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; counter-reset: passo; }
+  .ed-sequencia li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--linha-fundo); cursor: pointer; border: 1px solid transparent; }
+  .ed-sequencia li::before { counter-increment: passo; content: counter(passo); color: var(--apagado); font-size: 11.5px; min-width: 16px; }
+  .ed-sequencia li:hover { border-color: var(--borda); }
+  .ed-sequencia li.ativo { border-color: var(--marca); background: rgba(167, 139, 250, 0.16); }
+  .ed-sequencia li .ti { color: var(--marca); }
+  .ed-sequencia li.com-aviso { color: var(--atencao); }
+  .ed-linha-botoes { display: flex; gap: 6px; flex-wrap: wrap; }
+  .ed-linha-botoes button { flex: 1; justify-content: center; }
+  .ed-parametro select { font: inherit; color: var(--texto); background: var(--linha-fundo); border: 1px solid #333a4b; border-radius: 7px; padding: 5px 8px; }
+
+  /* ---------- só do editor externo ---------- */
+  #editor { display: block; }
+  .ext-inicio { max-width: 640px; margin: 40px auto; display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; }
+  .ext-titulo { margin: 0; font-size: 64px; font-weight: 900; letter-spacing: 5px; line-height: 1; color: #fff; }
+  .ext-subtitulo { margin: -8px 0 0; font-size: 18px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; color: var(--marca-clara); }
+  .ext-aviso { display: flex; gap: 10px; align-items: flex-start; text-align: left; padding: 12px 14px; border-radius: 10px;
+               background: rgba(252, 211, 77, 0.1); border: 1px solid rgba(252, 211, 77, 0.45); color: #fde68a; font-size: 14px; line-height: 1.45; }
+  .ext-aviso .ti { font-size: 20px; flex: none; }
+  .ext-botoes button { font-size: 16px; font-weight: 700; padding: 10px 22px; }
+  .ext-abrir { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .ext-rotulo { margin: 0; color: var(--apagado); font-size: 14px; }
+  .ext-campo { width: 100%; height: 90px; resize: none; font: 13px ui-monospace, Consolas, monospace; color: var(--texto); background: #0a0d13;
+               border: 1px solid var(--borda); border-radius: 8px; padding: 10px; word-break: break-all; }
+  .ext-campo:focus { outline: none; border-color: var(--marca); }
+  .ext-erro { margin: 0; min-height: 1.2em; color: var(--perigo); font-size: 13px; }
+  .ext-versao { margin: 6px 0 0; color: var(--apagado); font-size: 13px; }
+  .centro-ext { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; background: rgba(5, 7, 12, 0.7); }
+  .centro-ext[hidden] { display: none; }
+  .janela-ext { width: min(92vw, 620px); padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; }
+  .janela-ext h2 { margin: 0; font-size: 18px; display: flex; gap: 8px; align-items: center; }
+  .janela-ext .ti { color: var(--marca); }
+  #codigo-texto { width: 100%; height: 140px; resize: none; font: 13px ui-monospace, Consolas, monospace; color: var(--texto); background: #0a0d13;
+                  border: 1px solid var(--borda); border-radius: 8px; padding: 10px; word-break: break-all; }
+  .linha-ext { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .dica-ext { margin: 0; color: var(--apagado); font-size: 13px; line-height: 1.45; }
+  #teste-externo { position: fixed; inset: 0; z-index: 60; background: var(--fundo); }
+  #teste-externo[hidden] { display: none; }
+  #teste-tela { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; }
+  #teste-barra { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 10px; z-index: 2; font-size: 14px; }
+  #teste-barra .espaco { flex: 1; }
+  #teste-nome { font-weight: 700; }
+  #teste-contas, #teste-tempo { color: var(--apagado); font-variant-numeric: tabular-nums; }
+  .modos-ext { display: inline-flex; border: 1px solid var(--borda); border-radius: 8px; overflow: hidden; }
+  .modos-ext button { border: 0; border-radius: 0; padding: 6px 12px; background: var(--linha-fundo); }
+  .modos-ext button.escolhido { background: var(--marca); color: #140c2b; font-weight: 700; }
+  #teste-quantas { width: 70px; font: inherit; color: var(--texto); background: var(--linha-fundo); border: 1px solid #333a4b; border-radius: 8px; padding: 5px 8px; }
+  #teste-aviso-3d { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 2; max-width: 90vw; text-align: center; padding: 6px 12px; border-radius: 8px;
+                    background: rgba(252, 211, 77, 0.14); border: 1px solid rgba(252, 211, 77, 0.45); color: #fde68a; font-size: 13px; }
+</style>
+</head>
+<body>
+<!-- EDITOR: começo (o editor externo, CORRIDA/externo/preparar.py, copia daqui até "EDITOR: fim") -->
+<div id="editor" hidden>
+  <section id="ed-lista">
+    <div class="ed-lista-topo">
+      <h1><i class="ti ti-pencil" aria-hidden="true"></i> Editor de pistas</h1>
+      <button id="ed-voltar-selecao"><i class="ti ti-arrow-back-up" aria-hidden="true"></i>Voltar à seleção</button>
+      <span id="ed-versao"></span>
+      <button id="ed-nova" class="principal"><i class="ti ti-plus" aria-hidden="true"></i>Nova pista</button>
+    </div>
+    <p id="ed-bloqueio" class="ed-alerta" hidden></p>
+    <div id="ed-cartoes"></div>
+  </section>
+  <section id="ed-construcao" hidden>
+    <canvas id="ed-tela"></canvas>
+    <header id="ed-barra" class="cartao">
+      <button id="ed-sair"><i class="ti ti-arrow-left" aria-hidden="true"></i>Minhas pistas</button>
+      <input id="ed-nome" maxlength="40" placeholder="Nome da pista" aria-label="Nome da pista" autocomplete="off">
+      <!-- (só no editor externo) -->
+      <input id="ed-autor-campo" maxlength="25" placeholder="Seu nome (autor)" aria-label="Autor" autocomplete="off" hidden>
+      <!-- (só nas pistas da comunidade) -->
+      <span id="ed-autor" hidden></span>
+      <span id="ed-travada" hidden><i class="ti ti-lock" aria-hidden="true"></i>TRAVADA</span>
+      <button id="ed-destravar" hidden title="Libera os blocos para ajustar (o nome e o autor continuam fixos)"><i class="ti ti-lock-open" aria-hidden="true"></i>Destravar para ajustar</button>
+      <button id="ed-tema" title="Tema visual da pista"><span id="ed-tema-amostra" aria-hidden="true"></span>TEMA: <b id="ed-tema-nome">Espacial</b></button>
+      <span id="ed-situacao"></span>
+      <span id="ed-nao-salvo" hidden>não salvo</span>
+      <span class="ed-espaco"></span>
+      <button id="ed-testar" class="teste" title="Roda a pista como está agora (sem salvar), só nesta página, com bolinhas de teste"><i class="ti ti-flask" aria-hidden="true"></i>TESTE</button>
+      <button id="ed-salvar" class="principal" title="Salvar (Ctrl+S)"><i class="ti ti-device-floppy" aria-hidden="true"></i>Salvar</button>
+    </header>
+    <div id="ed-temas" class="cartao" hidden></div>
+    <p id="ed-bloqueio-construcao" class="ed-alerta" hidden></p>
+    <aside id="ed-biblioteca" class="cartao"></aside>
+    <aside id="ed-painel" class="cartao"></aside>
+    <div id="ed-ferramentas" class="cartao">
+      <label class="ed-chave" title="Perto de uma conexão livre, o bloco encaixa sozinho"><input type="checkbox" id="ed-ima" checked> Ímã</label>
+      <label class="ed-chave" title="Mostra a direção da força de cada trecho e dos turbos"><input type="checkbox" id="ed-setas"> Setas da força</label>
+    </div>
+    <div id="ed-recados"></div>
+  </section>
+</div>
+
+
+<!-- O código da pista (Gerar código) -->
+<div id="codigo-externo" class="centro-ext" hidden>
+  <div class="janela-ext cartao">
+    <h2><i class="ti ti-code" aria-hidden="true"></i> Código da pista</h2>
+    <textarea id="codigo-texto" readonly spellcheck="false" aria-label="Código da pista"></textarea>
+    <div class="linha-ext">
+      <button id="codigo-copiar" class="principal"><i class="ti ti-copy" aria-hidden="true"></i> Copiar</button>
+      <span id="codigo-info" class="dica-ext"></span>
+      <span id="codigo-copiado" class="dica-ext"></span>
+    </div>
+    <p class="dica-ext">Guarde este código no seu computador: nada fica salvo aqui. Para mandar a pista, cole o código no formulário da live. Para mexer depois, abra o código de novo no começo do editor.</p>
+    <div class="linha-ext"><span style="flex: 1"></span><button id="codigo-fechar"><i class="ti ti-x" aria-hidden="true"></i> Fechar</button></div>
+  </div>
+</div>
+
+<!-- O TESTE da pista (física de verdade; SIMPLES ou 3D) -->
+<div id="teste-externo" hidden>
+  <canvas id="teste-tela"></canvas>
+  <div id="teste-barra" class="cartao">
+    <span id="teste-nome"></span>
+    <span id="teste-tempo">00:00</span>
+    <span id="teste-contas"></span>
+    <span class="espaco"></span>
+    <span class="modos-ext" role="group" aria-label="Visual do teste">
+      <button data-modo="simples" class="escolhido" title="Leve: igual ao editor, sem sombra">Simples</button>
+      <button data-modo="3d" title="O desenho da corrida (pode ficar pesado)">3D</button>
+    </span>
+    <label>Bolinhas <input type="number" id="teste-quantas" min="10" max="1000" value="200"></label>
+    <button id="teste-largar" class="principal"><i class="ti ti-player-play" aria-hidden="true"></i> Largar</button>
+    <button id="teste-recomecar"><i class="ti ti-refresh" aria-hidden="true"></i> Recomeçar</button>
+    <button id="teste-voltar"><i class="ti ti-arrow-back-up" aria-hidden="true"></i> Voltar ao editor</button>
+  </div>
+  <p id="teste-aviso-3d" hidden>O 3D pode ficar pesado em computadores mais fracos. Se travar, volte para o Simples.</p>
+</div>
+
+<script type="module" src="./externo.js"></script>
+</body>
+</html>
