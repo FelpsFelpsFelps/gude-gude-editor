@@ -20,7 +20,7 @@
 
 import "./marca.js";   // (TEM de ser o primeiro: liga o modo externo do editor)
 import { abrirEditor, desenharCanhaoSimples, temMudancaSemCodigo } from "./editor.js";
-import { ErroDeCodigo, TAMANHO_DO_AUTOR, TAMANHO_DO_NOME, codificar, lerPista } from "./codigo.js";
+import { ErroDeCodigo, TAMANHO_DO_AUTOR, TAMANHO_DO_NOME, codificar, lerPista, limparTexto } from "./codigo.js";
 import { VERSAO_DO_JOGO } from "./versao.js";
 import { montarPista } from "./blocos.js";
 import { PASSO, RAIO, alturaDoQuique, alturaNoAr, criarSimulacao, largar, liberar, passo } from "./fisica.js";
@@ -92,13 +92,36 @@ let aoConfirmarNomes = null;
 function pedirNomes(atual, ok) {
   aoConfirmarNomes = ok;
   $("nomes-pista").value = atual.nome || ""; $("nomes-autor").value = atual.autor || "";
-  $("nomes-erro").textContent = "";
   conferirNomes();
   $("nomes-externo").hidden = false;
   ($("nomes-pista").value ? $("nomes-autor") : $("nomes-pista")).focus();
 }
 const limpo = (v) => v.replace(/\s+/g, " ").trim();
-function conferirNomes() { $("nomes-ok").disabled = !limpo($("nomes-pista").value) || !limpo($("nomes-autor").value); }
+// LETRAS QUE NÃO PODEM, AVISADAS NA HORA (01/12, pedidos do usuário): a mesma
+// regra do código de pista (limparTexto de codigo.js: letras, números e
+// pontuação simples; sem emoji, invisível ou acento solto). O campo fica com a
+// borda vermelha, aparece SÓ o que é permitido e o OK fica desabilitado até tirar
+const PONTUACAO_QUE_PODE = `. , ! ? ' " ( ) - _ & : ; # + / @ *`;
+function letrasQueNaoPodem(valor) {
+  const ruins = [];
+  for (const letra of valor.normalize("NFC")) {
+    if (/\s/.test(letra) || limparTexto(letra, 2)) continue;
+    const mostrar = /[\p{C}\p{M}\p{Z}]/u.test(letra) ? "(invisível)" : letra;
+    if (!ruins.includes(mostrar)) ruins.push(mostrar);
+  }
+  return ruins;
+}
+function conferirNomes() {
+  contarLetras();
+  let ruim = false;
+  for (const id of ["nomes-pista", "nomes-autor"]) {
+    const ruins = letrasQueNaoPodem($(id).value).length > 0;
+    $(id).classList.toggle("campo-com-erro", ruins);
+    if (ruins) ruim = true;
+  }
+  $("nomes-erro").textContent = ruim ? `Use só letras, números e ${PONTUACAO_QUE_PODE}` : "";
+  $("nomes-ok").disabled = ruim || !limpo($("nomes-pista").value) || !limpo($("nomes-autor").value);
+}
 function confirmarNomes() {
   const nome = limpo($("nomes-pista").value), autor = limpo($("nomes-autor").value);
   if (!nome || !autor) { $("nomes-erro").textContent = "Escreva o nome da pista e o seu nome."; return; }
@@ -107,8 +130,21 @@ function confirmarNomes() {
   $("nomes-externo").hidden = true;
 }
 $("nomes-pista").maxLength = TAMANHO_DO_NOME; $("nomes-autor").maxLength = TAMANHO_DO_AUTOR;
+// CONTADOR DE LETRAS embaixo de cada campo (01/12, pedido do usuário): "12/40" e "5/25"
+const contadoresDeLetras = {};
+for (const [id, maximo] of [["nomes-pista", TAMANHO_DO_NOME], ["nomes-autor", TAMANHO_DO_AUTOR]]) {
+  const c = document.createElement("span");
+  c.className = "contador-ext";
+  $(id).after(c);
+  contadoresDeLetras[id] = () => {
+    const n = [...$(id).value].length;
+    c.textContent = `${n}/${maximo}`;
+    c.classList.toggle("cheio", n >= maximo);
+  };
+}
+const contarLetras = () => { for (const f of Object.values(contadoresDeLetras)) f(); };
 for (const id of ["nomes-pista", "nomes-autor"]) {
-  $(id).addEventListener("input", () => { $("nomes-erro").textContent = ""; conferirNomes(); });
+  $(id).addEventListener("input", conferirNomes);
   $(id).addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); if (!$("nomes-ok").disabled) confirmarNomes(); } if (ev.key === "Escape") $("nomes-externo").hidden = true; });
 }
 $("nomes-ok").addEventListener("click", confirmarNomes);

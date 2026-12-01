@@ -15,7 +15,7 @@
 //
 // Coordenadas em px, y para baixo. A tartaruga começa virada para a direita.
 
-import { GARGALO, RAIO } from "./fisica.js";
+import { ESPESSURA, GARGALO, RAIO } from "./fisica.js";
 
 const rad = (g) => (g * Math.PI) / 180;
 const RAIO_DO_CANTO = 60;
@@ -76,6 +76,10 @@ const linhas = (pts, fechado = false) => {
   return lista;
 };
 
+// Os pinos do meio do Funil (o círculo é a fração do raio da bacia; raio do pino em px)
+export const PINOS_DO_FUNIL = { circulo: 0.5, raio: 12 };
+// A boca da saída do Funil: o retângulo encostado na parede de trás (fundo em px, de trás para a frente)
+export const BOCA_DO_FUNIL = { fundo: 50, empurrao: 4 };
 export class Tartaruga {
   constructor(largura) {
     this.p = [0, 0];
@@ -240,6 +244,73 @@ export class Tartaruga {
     else { this.esq.push(this.lado(p2, -1)); this.dir.push(this.lado(p2, 1)); }
     if (aberto === "esq") this.dir.push(this.lado(p2, 1));
     if (aberto === "dir") this.esq.push(this.lado(p2, -1));
+    return this;
+  }
+  // LIGAÇÃO (01/12, pedido do usuário: ligar duas partes da pista que não se
+  // encontram sem mexer no que veio antes): um trecho em curva suave (Bézier
+  // cúbica) da ponta de agora até (fx para a frente, fy para o lado) chegando com
+  // o giro g (graus, em relação a agora). Paredes dos dois lados, chão em fatias
+  // com a força seguindo a curva (regra de direção) e o caminho no meio.
+  ligacao(fx, fy, g = 0) {
+    const W = this.W, t0 = this.t, u = this.u, n = this.n, p0 = [...this.p];
+    const p3 = [p0[0] + u[0] * fx + n[0] * fy, p0[1] + u[1] * fx + n[1] * fy], t3 = t0 + rad(g), u3 = [Math.cos(t3), Math.sin(t3)];
+    const d = Math.hypot(p3[0] - p0[0], p3[1] - p0[1]);
+    // (01/12: com um tamanho fixo das "alças" da curva, a meia-volta apertava no
+    // meio e a borda de dentro dobrava sobre ela mesma — leque. Agora escolhe,
+    // entre alguns tamanhos, o que deixa o MENOR RAIO da curva o maior possível)
+    const raioMinimo = (h) => {
+      const a1 = [p0[0] + u[0] * h, p0[1] + u[1] * h], a2 = [p3[0] - u3[0] * h, p3[1] - u3[1] * h];
+      let m = Infinity;
+      for (let i = 0; i <= 24; i++) {
+        const k = i / 24, b = 1 - k;
+        const dx = 3 * b * b * (a1[0] - p0[0]) + 6 * b * k * (a2[0] - a1[0]) + 3 * k * k * (p3[0] - a2[0]), dy = 3 * b * b * (a1[1] - p0[1]) + 6 * b * k * (a2[1] - a1[1]) + 3 * k * k * (p3[1] - a2[1]);
+        const ex = 6 * b * (a2[0] - 2 * a1[0] + p0[0]) + 6 * k * (p3[0] - 2 * a2[0] + a1[0]), ey = 6 * b * (a2[1] - 2 * a1[1] + p0[1]) + 6 * k * (p3[1] - 2 * a2[1] + a1[1]);
+        const cruz = Math.abs(dx * ey - dy * ex), v = Math.hypot(dx, dy);
+        m = Math.min(m, cruz < 1e-9 ? Infinity : (v * v * v) / cruz);
+      }
+      return m;
+    };
+    let h = Math.max(40, d * 0.42), melhor = raioMinimo(h);
+    for (const f of [0.25, 0.33, 0.5, 0.6, 0.7, 0.85, 1, 1.2]) { const hh = Math.max(40, d * f), r = raioMinimo(hh); if (r > melhor * 1.02) { melhor = r; h = hh; } }
+    const p1 = [p0[0] + u[0] * h, p0[1] + u[1] * h], p2 = [p3[0] - u3[0] * h, p3[1] - u3[1] * h];
+    const B = (k) => { const a = 1 - k; return [a * a * a * p0[0] + 3 * a * a * k * p1[0] + 3 * a * k * k * p2[0] + k * k * k * p3[0], a * a * a * p0[1] + 3 * a * a * k * p1[1] + 3 * a * k * k * p2[1] + k * k * k * p3[1]]; };
+    const D = (k) => { const a = 1 - k; const x = 3 * a * a * (p1[0] - p0[0]) + 6 * a * k * (p2[0] - p1[0]) + 3 * k * k * (p3[0] - p2[0]), y = 3 * a * a * (p1[1] - p0[1]) + 6 * a * k * (p2[1] - p1[1]) + 3 * k * k * (p3[1] - p2[1]); const l = Math.hypot(x, y) || 1; return [x / l, y / l]; };
+    const passos = Math.max(8, Math.min(160, Math.ceil((d + 2 * h) / 24)));
+    let antes = null, andado = 0, fatia = null;
+    const fatias = [], todosE = [], todosD = [];
+    for (let i = 0; i <= passos; i++) {
+      const k = i / passos, q = i === passos ? p3 : B(k), tg = i === 0 ? u : i === passos ? u3 : D(k), nk = [-tg[1], tg[0]];
+      if (antes) andado += Math.hypot(q[0] - antes.q[0], q[1] - antes.q[1]);
+      const Wk = this.alvo ? this.larguraNaTransicao(andado) : W;   // (encaixada num corredor de outra largura: o "S" da transição)
+      const esq = [q[0] - nk[0] * Wk / 2, q[1] - nk[1] * Wk / 2], dir = [q[0] + nk[0] * Wk / 2, q[1] + nk[1] * Wk / 2];
+      if (antes) {
+        // (LEVE, 01/12: o chão em fatias juntas enquanto a curva quase não vira —
+        // até 6° desde o começo da fatia; reta inteira = 1 zona —, a força pela
+        // direção média da fatia; as paredes continuam com todos os pontos)
+        if (!fatia) fatia = { esq: [antes.esq], dir: [antes.dir], tg0: antes.tg };
+        fatia.esq.push(esq); fatia.dir.push(dir);
+        const vira = Math.abs(Math.atan2(fatia.tg0[0] * tg[1] - fatia.tg0[1] * tg[0], fatia.tg0[0] * tg[0] + fatia.tg0[1] * tg[1]));
+        if (vira > (6 * Math.PI) / 180 || i === passos) {
+          const meio = [fatia.tg0[0] + tg[0], fatia.tg0[1] + tg[1]], lm = Math.hypot(...meio) || 1;
+          fatias.push({ poligono: [...fatia.esq, ...fatia.dir.reverse()], tipo: "fixa", dir: [meio[0] / lm, meio[1] / lm] });
+          fatia = null;
+        }
+        this.esq.push(esq); this.dir.push(dir);
+        this.andou(q);
+      }
+      todosE.push(esq); todosD.push(dir);
+      antes = { esq, dir, tg, q };
+    }
+    // O CHÃO numa peça só (01/12: em fatias, o editor mostrava riscos nas
+    // emendas) e as fatias por cima, SÓ FORÇA (como os ramos da Bifurcação; a
+    // última zona vale). Uma fatia só (quase reta) = a zona normal.
+    if (fatias.length === 1) this.piso(fatias[0].poligono, { tipo: "fixa", dir: fatias[0].dir });
+    else {
+      this.piso([...todosE, ...todosD.reverse()], { tipo: "fixa", dir: fatias[0].dir });
+      for (const f of fatias) this.zonas.push({ ...f, soForca: true });
+    }
+    if (this.alvo) this.andouNaTransicao(andado);
+    this.p = p3; this.t = t3;
     return this;
   }
   // FUNIL EM "S" (28/11, o usuário viu quinas na entrada dos blocos de largura
@@ -657,7 +728,7 @@ export class Tartaruga {
   // direção da entrada (a mecânica justifica o pequeno desvio para o lado).
   // TAMANHO FIXO (decisão do usuário): bacia de RAIO 600 px (28/11, escolhida
   // no visor depois da medição; era 300), buraco de 3 bolinhas.
-  funil3d({ mira = 0.5, raio = 600 } = {}) {
+  funil3d({ mira = 0.5, raio = 600, pinos = 0 } = {}) {
     const W0 = this.W, W = this.alvo ? this.alvo.W : this.W, R = raio, H = 3 * RAIO, canal = 260;
     this.alvo = null; this.W = W;
     const t0 = this.t, u = this.u, n = this.n, o = [...this.p];
@@ -709,15 +780,37 @@ export class Tartaruga {
     this.piso([...ladoE, ...E.curva, E.fim, C, D.fim, ...D.curva.slice().reverse(), ...ladoD.slice().reverse()], { tipo: "fixa", dir: u });
     const bacia = []; for (let i = 0; i < 96; i++) bacia.push(ponto((i / 96) * 2 * Math.PI));
     this.piso(bacia, { tipo: "funil3d", centro: C, raio: R, buraco: H, minimo: false });
+    // PINOS NO MEIO (01/12, pedido do usuário): n pinos (0 a 3) num círculo
+    // em volta do buraco, a PINOS_DO_FUNIL.circulo do raio da bacia, longe do
+    // buraco e da parede (nada de cunha); o 1º do lado de onde o canal vem
+    const P = PINOS_DO_FUNIL, nPinos = Math.max(0, Math.min(3, Math.round(pinos || 0)));
+    const pinosDoFunil = [];
+    for (let i = 0; i < nPinos; i++) {
+      const f = Math.PI + (2 * Math.PI * i) / nPinos;
+      pinosDoFunil.push([...em(S + Math.cos(f) * R * P.circulo, c + Math.sin(f) * R * P.circulo), P.raio]);
+    }
+    this.postes.push(...pinosDoFunil);   // (o pino de verdade: colisão e desenho, como os do Salão)
     // a saída: uma plataforma com o fundo fechado logo depois da bacia; a boca
     // do cano fica no chão dela
-    const boca = [C[0] + u[0] * (R + 130), C[1] + u[1] * (R + 130)];
-    this.funis.push({ centro: C, raio: R, buraco: H, boca, dir: [...u], largura: W, giro: c <= 0 ? 1 : -1 });
+    // A BOCA RETANGULAR (01/12, pedido do usuário: bolinhas ficavam presas
+    // atrás da boca redonda): um retângulo de cantos arredondados da largura
+    // da caixa, ENCOSTADO na parede de trás dela (sem chão atrás); as bolinhas
+    // saem numa faixa no meio dele. bocaFundo/bocaLargura = o buraco (sem a
+    // borda de 7 px do cano); boca = o centro dele.
+    const fundoDaCaixa = [C[0] + u[0] * (R + 60), C[1] + u[1] * (R + 60)], bocaFundo = BOCA_DO_FUNIL.fundo, bocaLargura = W - 32;
+    const atras = ESPESSURA / 2 + 7 + bocaFundo / 2;   // (a face da parede + a borda do cano + meio buraco)
+    const boca = [fundoDaCaixa[0] + u[0] * atras, fundoDaCaixa[1] + u[1] * atras];
+    this.funis.push({ centro: C, raio: R, buraco: H, boca, dir: [...u], largura: W, giro: c <= 0 ? 1 : -1, pinos: pinosDoFunil, bocaFundo, bocaLargura });
     this.andou(o); this.andou(em(canal, 0)); this.andou(C); this.andou(boca);
-    this.p = [boca[0] - u[0] * 70, boca[1] - u[1] * 70]; this.t = t0;
+    this.p = fundoDaCaixa; this.t = t0;
     const fundo = [...this.p];
-    this.esq = [fundo, [...this.lado(fundo, -1), 50]]; this.dir = [fundo, [...this.lado(fundo, 1), 50]];
+    // (cantos de trás com raio 20: com 50 a curva entrava na boca retangular)
+    this.esq = [fundo, [...this.lado(fundo, -1), 20]]; this.dir = [fundo, [...this.lado(fundo, 1), 20]];
+    const zonasAntes = this.zonas.length;
     this.reta(330);
+    // EMPURRÃO NA CAIXA DA SAÍDA (01/12, pedido do usuário): +BOCA_DO_FUNIL.empurrao
+    // m/s² para a frente (como a descida da largada), para a multidão sair da boca
+    for (const z of this.zonas.slice(zonasAntes)) z.descida = BOCA_DO_FUNIL.empurrao;
     return this;
   }
   // ---------- FINAL: ARCO ----------

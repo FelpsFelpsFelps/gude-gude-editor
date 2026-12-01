@@ -140,13 +140,17 @@
      vermelha do lado, sem borda */
   #quedas { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column-reverse;
             align-items: flex-start; gap: calc(4px * var(--k)); }
-  #quedas div { display: flex; align-items: center; gap: calc(7px * var(--k)); padding: calc(5px * var(--k)) calc(12px * var(--k));
-                border-radius: var(--raio-linha); font-size: var(--t-base); background: var(--cartao);
+  /* (01/12, pedido do usuário) maiores (era a letra do Top 10, 18 px) e as de quem ENTROU
+     no lobby no mesmo lugar e do mesmo tamanho (faixa verde) */
+  #quedas div { display: flex; align-items: center; gap: calc(8px * var(--k)); padding: calc(7px * var(--k)) calc(14px * var(--k));
+                border-radius: var(--raio-linha); font-size: var(--t-hud); background: var(--cartao);
                 border-left: calc(3px * var(--k)) solid var(--perigo); transition: opacity .5s;
                 flex: none; max-width: 100%; white-space: nowrap; }
   #quedas div span { overflow: hidden; text-overflow: ellipsis; }
   #quedas div .ti { color: var(--perigo); }
   #quedas div.sumindo { opacity: 0; }
+  #quedas div.entrou { border-left-color: var(--ok); }
+  #quedas div.entrou .ti { color: var(--ok); }
 
   /* ---------- Abinha de controles da câmera (canto de baixo, direita) ---------- */
   #gaveta { position: fixed; right: var(--borda-tela); bottom: var(--borda-tela); display: flex; flex-direction: column-reverse;
@@ -282,6 +286,10 @@
   #voltar-selecao:disabled { opacity: 0.45; cursor: default; }
   #sair-corrida.confirmar { background: #fbbf24; border-color: #fde68a; color: #1a1300; }
   #sair-corrida.confirmar .ti { color: inherit; }
+  /* Forçar fim: embaixo do Voltar (30/11, pedido do usuário) */
+  #forcar-fim { top: calc(var(--borda-tela) + 56px * var(--k)); }
+  #forcar-fim.confirmar { background: #fbbf24; border-color: #fde68a; color: #1a1300; }
+  #forcar-fim.confirmar .ti { color: inherit; }
 
   /* ---------- Seleção de pistas (antes do lobby; sem nada atrás) ----------
      Um cartão por pista de pistas.js, com o desenho dela e o nome */
@@ -547,6 +555,13 @@
   #ed-situacao.ok { color: var(--ok); }
   #ed-situacao.erro { color: var(--perigo); }
   #ed-situacao.aviso { color: var(--atencao); }
+  /* contador de peças (01/12): verde → amarelo (150) → vermelho (190); 200 = cheio */
+  #ed-linha-gaveta { display: flex; align-items: center; gap: 8px; }
+  #ed-pecas { font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: default; display: inline-flex; align-items: center;
+              gap: 5px; height: 42px; padding: 0 12px; border-radius: 11px; background: var(--cartao); border: 1px solid var(--borda); font-size: 15px; }
+  #ed-pecas.ok { color: var(--ok); }
+  #ed-pecas.aviso { color: var(--atencao); }
+  #ed-pecas.erro { color: var(--perigo); }
   #ed-nao-salvo { color: var(--atencao); font-size: 12.5px; white-space: nowrap; }
   /* Pista da comunidade no editor: nome e autor com cadeado (nunca mudam);
      os blocos ficam travados até "Destravar para ajustar" */
@@ -672,6 +687,7 @@
   @media (hover: none), (max-width: 760px) {
     .ed-so-toque { display: inline-flex; gap: 6px; }
     .ed-so-toque button { padding: 6px 10px; font-size: 16px; }
+    .ed-so-toque button.aceso { background: #6d28d9; color: #fff; }
     .ed-peca-h { touch-action: pan-x; }
   }
   @media (max-width: 760px) {
@@ -695,7 +711,11 @@
     .ed-peca-h-nome { font-size: 11.5px; }
     /* o painel do bloco vira uma gaveta embaixo, por cima da biblioteca */
     #ed-construcao #ed-ferramentas { bottom: 140px; left: 50%; transform: translateX(-50%); gap: 8px; padding: 5px 8px; font-size: 14px; }
-    #ed-ferramentas .ed-chave { font-size: 14.5px; }
+    #ed-ferramentas .ed-chave { font-size: 13.5px; gap: 5px; }
+    /* (01/12: com o botão de seleção em grupo a barra passava da tela de 375 px) */
+    #ed-construcao #ed-ferramentas { gap: 6px; padding: 4px 6px; max-width: calc(100vw - 16px); flex-wrap: nowrap; white-space: nowrap; }
+    #ed-construcao #ed-ferramentas .ed-so-toque { gap: 4px; }
+    #ed-construcao #ed-ferramentas .ed-so-toque button { padding: 5px 7px; }
     #ed-construcao #ed-painel { top: auto; left: 6px; right: 6px; bottom: 188px; width: auto; max-height: 14vh; padding: 8px 10px; }
     #ed-painel h2 { font-size: 15px; margin: 0 0 4px; }
     /* as barras viram botões (tocar abre a barra) */
@@ -712,6 +732,8 @@
     #ed-construcao #ed-recados { top: calc(var(--ed-abaixo-da-barra, 104px) + 10px); width: calc(100vw - 20px); }
     #ed-gaveta { left: auto; right: 6px; bottom: auto; top: calc(var(--ed-abaixo-da-barra, 104px) + 6px); flex-direction: column; align-items: flex-end; }   /* (no celular: em cima, à direita, longe da gaveta do painel) */
     #ed-botao-gaveta { width: 38px; height: 38px; font-size: 19px; }
+    /* (no celular, pedido do usuário: o contador do lado OPOSTO da engrenagem — ela na direita, ele na esquerda, na mesma altura) */
+    #ed-pecas { position: fixed; left: 6px; top: calc(var(--ed-abaixo-da-barra, 104px) + 6px); height: 38px; padding: 0 10px; }
     #ed-atalhos { max-width: calc(100vw - 20px); max-height: 50vh; }
     #ed-lista-situacao { top: calc(var(--ed-abaixo-da-barra, 104px) + 6px); width: calc(100vw - 20px); }
     #ed-bloqueio-construcao { top: calc(var(--ed-abaixo-da-barra, 104px) + 6px); width: calc(100vw - 20px); }
@@ -745,7 +767,10 @@
   .ext-campo { width: 100%; height: 90px; resize: none; font: 13px ui-monospace, Consolas, monospace; color: var(--texto); background: #0a0d13;
                border: 1px solid var(--borda); border-radius: 8px; padding: 10px; word-break: break-all; }
   .ext-campo:focus { outline: none; border-color: var(--marca); }
-  .ext-erro { margin: 0; min-height: 1.2em; color: var(--perigo); font-size: 13px; }
+  .ext-erro { margin: 0; min-height: 1.2em; color: var(--perigo); font-size: 13px; overflow-wrap: anywhere; }
+  .campo-ext input.campo-com-erro { border-color: var(--perigo) !important; }
+  .contador-ext { align-self: flex-end; font-size: 12px; font-weight: 600; color: var(--apagado); font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .contador-ext.cheio { color: var(--atencao); }
   .ext-versao { margin: 6px 0 0; color: var(--apagado); font-size: 13px; }
   .centro-ext { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; background: rgba(5, 7, 12, 0.7); }
   .centro-ext[hidden] { display: none; }
@@ -765,6 +790,27 @@
   #teste-tela { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; }
   #teste-barra { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 10px; z-index: 2; font-size: 14px; }
   #teste-barra .espaco { flex: 1; }
+  #teste-barra .teste-direita { display: inline-flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+  /* PLACAR NO MEIO (30/11, pedido do usuário): no computador a barra vira 3
+     partes — o nome à esquerda, o placar no MEIO da barra e os botões à
+     direita (nunca quebra: em tela larga o placar fica exatamente no meio; perto
+     de 1280 px sai uns pixels para a esquerda); em tela mais estreita volta a
+     barra de antes, quebrando em linhas (ver max-width: 760px) */
+  /* TABLET (761 a 1099 px, pedido do usuário, 30/11): 3 linhas, todas
+     centralizadas — o nome em cima, o placar no meio e o 2D | 3D com os
+     outros botões embaixo */
+  @media (min-width: 761px) and (max-width: 1099px) {
+    #teste-barra { flex-direction: column; align-items: center; gap: 8px; }
+    #teste-barra .espaco { display: none; }
+    #teste-barra .teste-direita { justify-content: center; }
+  }
+  @media (min-width: 1100px) {
+    #teste-barra { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr); }
+    #teste-barra #teste-nome { justify-self: start; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #teste-barra .placar-teste { justify-self: center; }
+    #teste-barra .espaco { display: none; }
+    #teste-barra .teste-direita { justify-self: end; flex-wrap: nowrap; }
+  }
   #teste-nome { font-weight: 700; }
   /* o PLACAR do teste: uma caixinha para cada número (30/11, pedido do usuário:
      separado e fácil de ver, parecido com a barra da corrida) */
@@ -804,6 +850,7 @@
     #teste-barra { top: 6px; left: 6px; right: 6px; gap: 6px; padding: 6px 8px; font-size: 13px; }
     #teste-barra button { padding: 6px 9px; font-size: 13px; }
     #teste-barra .espaco { flex-basis: 100%; height: 0; }
+    #teste-barra .teste-direita { gap: 6px; justify-content: center; width: 100%; }
     #teste-aviso-3d { font-size: 15px; padding: 8px 12px; }
     .janela-ext { padding: 14px; }
   }
@@ -851,7 +898,8 @@
       <span class="ed-so-toque">
         <button id="ed-desfazer-toque" title="Desfazer" aria-label="Desfazer"><i class="ti ti-arrow-back-up" aria-hidden="true"></i></button>
         <button id="ed-refazer-toque" title="Refazer" aria-label="Refazer"><i class="ti ti-arrow-forward-up" aria-hidden="true"></i></button>
-        <button id="ed-ver-tudo-toque" title="Ver a pista toda" aria-label="Ver a pista toda"><i class="ti ti-maximize" aria-hidden="true"></i></button>
+        <!-- ("Ver a pista toda" saiu do celular em 01/12, pedido do usuário) -->
+        <button id="ed-grupo-toque" title="Seleção em grupo: arraste o dedo para escolher várias peças (vale uma vez)" aria-label="Seleção em grupo"><i class="ti ti-marquee-2" aria-hidden="true"></i></button>
       </span>
     </div>
     <!-- A engrenagem do editor: os comandos que não são óbvios (abre sozinha no computador; os comuns — clique, arrastar, zoom, girar, apagar, câmera, salvar — saíram a pedido do usuário, 30/11) -->
@@ -859,7 +907,8 @@
       <button id="ed-botao-gaveta" title="Comandos do editor" aria-label="Comandos do editor"><i class="ti ti-settings" aria-hidden="true"></i></button>
       <div id="ed-atalhos" class="cartao" hidden>
         <ul id="ed-atalhos-pc" class="ed-atalhos">
-          <li><span>Escolher vários</span><span><kbd>Shift</kbd> + arrastar no vazio</span></li>
+          <li><span>Escolher vários</span><span>arrastar no vazio</span></li>
+          <li><span>Mover o mapa</span><span>botão direito + arrastar · <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></span></li>
           <li><span>Pôr / tirar da escolha</span><span><kbd>Ctrl</kbd> + clique</span></li>
           <li><span>Escolher todos</span><span><kbd>Ctrl</kbd> <kbd>A</kbd></span></li>
           <li><span>Mover só ele</span><span><kbd>Shift</kbd> + arrastar o bloco</span></li>
@@ -928,14 +977,16 @@
       </span>
     </span>
     <span class="espaco"></span>
+    <span class="teste-direita">
     <span class="modos-ext" role="group" aria-label="Visual do teste">
-      <button data-modo="simples" class="escolhido" title="Leve: igual ao editor, sem sombra">Simples</button>
+      <button data-modo="simples" class="escolhido" title="Leve: igual ao editor, sem sombra">2D</button>
       <button data-modo="3d" title="O desenho da corrida (pode ficar pesado)">3D</button>
     </span>
     <label>Bolinhas <input type="number" id="teste-quantas" min="10" max="1000" value="200"></label>
     <button id="teste-largar" class="principal"><i class="ti ti-player-play" aria-hidden="true"></i> Largar</button>
     <button id="teste-recomecar"><i class="ti ti-refresh" aria-hidden="true"></i> Recomeçar</button>
     <button id="teste-voltar"><i class="ti ti-arrow-back-up" aria-hidden="true"></i> Editor</button>
+    </span>
   </div>
   <!-- (centralizar a pista de novo: o zoom não deixa a pista sumir, mas dá para
        arrastar para longe — pedido do usuário, 30/11) -->
@@ -950,7 +1001,7 @@
       <p class="dica-teclas"><kbd>Esc</kbd> volta ao editor</p>
     </div>
   </div>
-  <div id="teste-aviso-3d" role="status" hidden><span>O 3D pode ficar pesado. Se travar, volte para o Simples.</span><button id="teste-aviso-fechar" title="Fechar o aviso" aria-label="Fechar o aviso"><i class="ti ti-x" aria-hidden="true"></i></button></div>
+  <div id="teste-aviso-3d" role="status" hidden><span>O 3D pode ficar pesado. Se travar, volte para o 2D.</span><button id="teste-aviso-fechar" title="Fechar o aviso" aria-label="Fechar o aviso"><i class="ti ti-x" aria-hidden="true"></i></button></div>
 </div>
 
 <script type="module" src="./externo.js"></script>

@@ -43,7 +43,7 @@ const m = (px) => px / ESCALA;
 // desempenho), documentar o motivo e mostrar a mudança ao usuário antes.
 // Velocidade de avanço ≈ 2 ÷ 0,3 ≈ 6,7 m/s (200 px/s).
 export const AJUSTE_PADRAO = {
-  inclinacao: 3.5,     // m/s²: o quanto o chão "puxa" na direção da zona (28/11: era 2; com as bolinhas maiores, 3 deixa a corrida ~25% mais curta sem fila nos gargalos — decisão do usuário; depois 3 → 3,5, pedido do usuário: "velocidade um pouco maior")
+  inclinacao: 2.5,     // m/s²: o quanto o chão "puxa" na direção da zona (28/11: era 2; com as bolinhas maiores, 3 deixa a corrida ~25% mais curta sem fila nos gargalos — decisão do usuário; depois 3 → 3,5, pedido do usuário: "velocidade um pouco maior"; 01/12 3,5 → 2,5, pedido do usuário: "mais lentas para acompanhar" — medido com 1.000: ~15–20% mais lentas, corridas ~20% mais longas, sem fila)
   atrito: 0.3,         // 1/s: o atrito do chão (amortecimento linear)
   minimo: 0.5,         // m/s: anti-travamento — abaixo disso no sentido, empurra mais
   forcaDoMinimo: 1.2,  // m/s²: o empurrão extra do anti-travamento (0 = desligado)
@@ -284,6 +284,7 @@ export function criarMundo(RAPIER, pista, { ajuste = AJUSTE_PADRAO } = {}) {
   });
   sim.canhoes = pista.canhoes || [];
   sim.funis = pista.funis || [];
+  sim.temPinosNoFunil = sim.funis.some((f) => f.pinos && f.pinos.length);
   sim.celulas = montarCelulas(sim);
   // PULO DA PAREDE: quais paredes são da roleta (o limite dela é maior)
   if (pista.blocoDaParede && pista.blocos) {
@@ -516,7 +517,21 @@ export const ROLETA_PUXA_PARA_A_SAIDA = false;
 // (testado e recusado: "fica estranho"), descida mais leve (força 3, curva
 // 0,6 — era 5 e 1) e sem a regra "encostou, perde o giro" (choquePerdeGiro:
 // o monte ficava parado; sem ela giram mais e ficam mais tempo na bacia).
-export const FUNIL_3D = { forca: 3, curva: 0.6, choquePerdeGiro: false, atritoDeLado: 0.5, freioNoChoque: 0, velocidadeNoCano: 600, velocidadeDaSaida: 7 };
+export const FUNIL_3D = { forca: 3, curva: 0.6, choquePerdeGiro: false, atritoDeLado: 0.5, freioNoChoque: 0, velocidadeNoCano: 600, velocidadeDaSaida: 10, pinoTiraGiro: 1, pinoToque: 1.5, pinoSemGiro: 120, faixaDaSaida: 14, vagaNaSaida: 0, anguloDaSaida: 25, variacaoDaSaida: 0.2 };
+// FUNIL "POÇO" (01/12, pedido do usuário: as bolinhas "descendo" o funil como
+// num funil de verdade — giram cada vez mais rápido e mais perto do buraco,
+// como moeda no funil de doação): a força para o centro é fraca na borda e
+// forte perto do buraco, forcaNaBorda × (raio ÷ distância)^expoente m/s² (até
+// maximo), e quase não há atrito de lado (giroNoPoco = quanto do atrito normal
+// freia o giro): o giro se conserva e ACELERA ao descer, e o pouco atrito
+// fecha a espiral aos poucos. poco: false = o Funil de antes (forca/curva/
+// atritoDeLado).
+export const FUNIL_POCO = { poco: true, forcaNaBorda: 1.5, expoente: 2, maximo: 60, giroNoPoco: 0.6 };
+// pinoTiraGiro (01/12, pedido do usuário: batia no pino, perdia velocidade e
+// continuava girando, "meio irreal"): em TODO toque num pino do meio do Funil
+// (a até pinoToque px), a bolinha perde essa fração do giro em volta do
+// buraco (1 = todo) por pinoSemGiro passos (2 s) e fica só com o que vai para
+// dentro/fora: a força do Funil puxa direto para o buraco. 0 = pino comum.
 // Quem está dentro de uma bacia encostado em outra bolinha (b.encostada).
 // Grade de 2 bolinhas por célula, olhando as 9 vizinhas; só posições: igual
 // em todas as páginas
@@ -668,8 +683,9 @@ export function passo(sim) {
     // FUNIL 3D: puxa para o centro, mais forte perto do buraco; encostada em
     // outra bolinha, perde o giro (ver FUNIL_3D)
     if (d.zona.tipo === "funil3d") {
-      k = FUNIL_3D.forca * Math.pow(d.zona.raio / Math.max(d.r, d.zona.buraco), FUNIL_3D.curva) * b.massa * PASSO;
-      fatorDeLado = b.encostada && FUNIL_3D.choquePerdeGiro ? 1 : FUNIL_3D.atritoDeLado;
+      const r = Math.max(d.r, d.zona.buraco), P = FUNIL_POCO;
+      k = (P.poco ? Math.min(P.maximo, P.forcaNaBorda * Math.pow(d.zona.raio / r, P.expoente)) : FUNIL_3D.forca * Math.pow(d.zona.raio / r, FUNIL_3D.curva)) * b.massa * PASSO;
+      fatorDeLado = b.encostada && FUNIL_3D.choquePerdeGiro ? 1 : P.poco ? P.giroNoPoco : FUNIL_3D.atritoDeLado;
       if (b.encostada) freio = FUNIL_3D.freioNoChoque;
     }
     let ex = 0, ey = 0;
@@ -712,6 +728,7 @@ export function passo(sim) {
                              mundo.bodies, mundo.colliders, mundo.impulseJoints, mundo.multibodyJoints, mundo.ccdSolver, undefined, undefined);
   sim.passos++;
   sim.tempo += PASSO;
+  if (PAS_RAPIDAS.ligado && sim.rotores.length) varrerPasRapidas(sim);
   if (sim.pedacos && sim.pedacos.length) andarPedacos(sim);
   const l = pista.limites;
   for (const b of sim.bolinhas) {
@@ -734,9 +751,34 @@ export function passo(sim) {
     // fim, sai pela boca, andando na direção da saída
     if (b.tubo) {
       if (sim.passos < b.tubo.fim) continue;
-      const f = b.tubo.funil, [px, py] = b.tubo.para;
+      const f = b.tubo.funil;
+      // O CANO ESPERA VAGA (01/12, pedido do usuário: quem saía em cima da
+      // multidão era empurrado de lado contra a parede, pulava e caía; e outras
+      // iam parar atrás da boca): na boca retangular, a bolinha só sai num
+      // lugar livre da faixa (sorteado a cada passo); sem lugar, espera no cano.
+      if (f.bocaFundo) {
+        const perto = bolinhasPertoDaBoca(sim, f), folga = (2 * RAIO + FUNIL_3D.vagaNaSaida) ** 2;
+        const sorte = sorteador(((sim.semente || 1) ^ Math.imul(b.id + 1, 0x2c9277b5) ^ Math.imul(sim.passos + 1, 0x7feb352d)) >>> 0);
+        const ux = f.dir[0], uy = f.dir[1], lado = (sorte() * 2 - 1) * (f.bocaLargura / 2 - RAIO - 2), frente = (sorte() * 2 - 1) * FUNIL_3D.faixaDaSaida;
+        const qx = f.boca[0] + ux * frente - uy * lado, qy = f.boca[1] + uy * frente + ux * lado;
+        if (perto.some((o) => (o.x - qx) ** 2 + (o.y - qy) ** 2 < folga)) {
+          // (espera PARADA no fim do cano, embaixo da boca: andando, passava do
+          // limite do campo e saía da corrida)
+          if (!b.tubo.esperando) { b.tubo.esperando = true; b.corpo.setLinvel({ x: 0, y: 0 }, true); b.corpo.setTranslation({ x: m(f.boca[0]), y: m(f.boca[1]) }, true); b.x = f.boca[0]; b.y = f.boca[1]; }
+          continue;
+        }
+        b.tubo.para = [qx, qy];
+        // SAÍDA "ORGÂNICA" (01/12, pedido do usuário: "sem ser em fileiras, pode
+        // sair meio torto indo para a parede"): direção sorteada até
+        // anguloDaSaida graus para cada lado e velocidade ± variacaoDaSaida
+        // (torta assim ela raspa a parede e não pula: o pulo pede ≥ 65°)
+        const giro = ((sorte() * 2 - 1) * FUNIL_3D.anguloDaSaida * Math.PI) / 180, vel = FUNIL_3D.velocidadeDaSaida * (1 + (sorte() * 2 - 1) * FUNIL_3D.variacaoDaSaida);
+        b.tubo.saida = [(ux * Math.cos(giro) - uy * Math.sin(giro)) * vel, (uy * Math.cos(giro) + ux * Math.sin(giro)) * vel];
+        perto.push(b);   // (quem saiu agora também ocupa o lugar)
+      }
+      const [px, py] = b.tubo.para, [svx, svy] = b.tubo.saida || [f.dir[0] * FUNIL_3D.velocidadeDaSaida, f.dir[1] * FUNIL_3D.velocidadeDaSaida];
       b.corpo.setTranslation({ x: m(px), y: m(py) }, true);
-      b.corpo.setLinvel({ x: f.dir[0] * FUNIL_3D.velocidadeDaSaida, y: f.dir[1] * FUNIL_3D.velocidadeDaSaida }, true);
+      b.corpo.setLinvel({ x: svx, y: svy }, true);
       b.corpo.setLinearDamping(a.atrito);
       b.colisor.setCollisionGroups(0xffffffff);
       b.x = px; b.y = py;
@@ -744,7 +786,44 @@ export function passo(sim) {
       b.tubo = null;
       continue;
     }
-    if (sim.funis.length) {
+    // (30/11, pedido do usuário: o buraco só pega quem está NO CHÃO. Antes ele
+    // olhava só a posição vista de cima e pegava no ar quem passava voando por
+    // cima — CANHÃO, choque no ar, pulo da parede —, que mudava de direção no
+    // meio do voo, rumo à saída do cano. Voando, segue o voo; pousou dentro do
+    // funil, aí é puxada e cai no buraco como as outras.)
+    // PINO QUE TIRA O GIRO (ver FUNIL_3D.pinoTiraGiro): bateu num pino do
+    // meio = fica pinoSemGiro passos sem giro em volta do buraco (até cair
+    // nele). Medido (01/12): tirar só no instante da batida não bastava — o
+    // pino empurra a bolinha de lado logo depois e o giro que sobra cresce
+    // descendo para o centro (ela passava do lado do buraco e ficava rodando).
+    // Encostada num pino, escorrega por ele (senão quem bate do lado de fora
+    // fica presa atrás dele).
+    if (sim.temPinosNoFunil && !b.voo && !b.tubo && FUNIL_3D.pinoTiraGiro > 0) {
+      let encostada = null;
+      for (const f of sim.funis) {
+        if (!f.pinos || !f.pinos.length) continue;
+        for (const pino of f.pinos) {
+          const [px, py, pr] = pino, dx = b.x - px, dy = b.y - py, toque = RAIO + pr + FUNIL_3D.pinoToque;
+          if (dx * dx + dy * dy > toque * toque) continue;
+          encostada = f;
+          if (b.semGiro && b.semGiro.pino === pino) continue;   // (a mesma batida)
+          b.semGiro = { funil: f, pino, ate: sim.passos + FUNIL_3D.pinoSemGiro };
+          (sim.toquesNoPino || (sim.toquesNoPino = [])).push({ id: b.id, passo: sim.passos });
+        }
+      }
+      const g = b.semGiro;
+      if (g && sim.passos > g.ate) b.semGiro = null;
+      else if (g && !encostada) {
+        const rx = b.x - g.funil.centro[0], ry = b.y - g.funil.centro[1], d = Math.hypot(rx, ry) || 1;
+        if (d > g.funil.raio) b.semGiro = null;
+        else {
+          const tx = -ry / d, ty = rx / d, v = b.corpo.linvel(), vt = (v.x * tx + v.y * ty) * FUNIL_3D.pinoTiraGiro;
+          b.corpo.setLinvel({ x: v.x - vt * tx, y: v.y - vt * ty }, true);
+          if (g.pino) g.pino = null;   // (saiu do pino: outra batida no mesmo pino conta de novo)
+        }
+      }
+    }
+    if (sim.funis.length && !b.voo) {
       let entrou = false;
       for (const f of sim.funis) {
         const rx = b.x - f.centro[0], ry = b.y - f.centro[1];
@@ -752,7 +831,10 @@ export function passo(sim) {
         // a boca: um ponto sorteado (semente + bolinha + passo, nunca
         // Math.random) na largura dela, para não saírem uma em cima da outra
         const sorte = sorteador(((sim.semente || 1) ^ Math.imul(b.id + 1, 0x27d4eb2f) ^ Math.imul(sim.passos + 1, 0x165667b1)) >>> 0);
-        const lado = (sorte() * 2 - 1) * (f.largura / 2 - RAIO - 14), frente = sorte() * 30;
+        // (boca retangular, 01/12: numa faixa no meio do retângulo, espalhadas
+        // pela largura dele; a boca é o centro do retângulo)
+        const largura = f.bocaLargura ? f.bocaLargura / 2 - RAIO - 2 : f.largura / 2 - RAIO - 14;
+        const lado = (sorte() * 2 - 1) * largura, frente = f.bocaFundo ? (sorte() * 2 - 1) * FUNIL_3D.faixaDaSaida : sorte() * 30;
         const para = [f.boca[0] + f.dir[0] * frente - f.dir[1] * lado, f.boca[1] + f.dir[1] * frente + f.dir[0] * lado];
         const D = Math.hypot(para[0] - b.x, para[1] - b.y), passos = Math.max(1, Math.round(D / FUNIL_3D.velocidadeNoCano / PASSO));
         b.corpo.setLinvel({ x: m(para[0] - b.x) / (passos * PASSO), y: m(para[1] - b.y) / (passos * PASSO) }, true);
@@ -856,6 +938,44 @@ export function passo(sim) {
   }
   if (CHOQUE_NO_AR.ligado && sim.canhoes.length > 1) choquesNoAr(sim);
 }
+// ---------- PÁS RÁPIDAS DA ROLETA (01/12, visto pelo usuário em câmera lenta) ----------
+// Tambor grande + pás rápidas: a ponta da pá anda mais que uma bolinha por
+// passo (670 / 370°/s ≈ 64 px por passo; bolinha 21, pá 12) e o Rapier não vê
+// o choque — o corpo cinemático "pula" a bolinha e as pás passavam por dentro
+// delas. Aqui, DEPOIS do passo, toda bolinha que a pá varreu (estava na frente
+// dela antes e ficou atrás depois) vai para logo à frente da pá, na mesma
+// distância do centro, e ganha pelo menos a velocidade da pá ali (para o lado
+// do giro; a velocidade para fora/para dentro fica a dela). Só onde a pá anda
+// mais que `fracao` do raio da bolinha por passo: as roletas devagar continuam
+// EXATAMENTE como antes (o Rapier dá conta). Só depende da pista e do passo.
+export const PAS_RAPIDAS = { ligado: true, fracao: 0.5 };
+function varrerPasRapidas(sim) {
+  for (const r of sim.rotores) {
+    const giro = r.angulo - r.anterior, D = Math.abs(giro);
+    if (!D) continue;
+    const dMin = Math.max(r.cubo, (RAIO * PAS_RAPIDAS.fracao) / D), dMax = r.braco + RAIO;
+    if (dMin >= dMax) continue;
+    const s = giro > 0 ? 1 : -1, [cx, cy] = r.centro, entre = (Math.PI * 2) / r.pas, w = Math.abs(r.omega);
+    for (const b of sim.bolinhas) {
+      if (!b.viva || b.voo || b.tubo || !b.corpo) continue;
+      const p = b.corpo.translation(), dx = p.x * ESCALA - cx, dy = p.y * ESCALA - cy, dist = Math.hypot(dx, dy);
+      if (dist < dMin || dist > dMax) continue;
+      const folga = (RAIO + r.espessura / 2) / dist, alfa = Math.atan2(dy, dx);
+      // quanto a bolinha está À FRENTE da pá de trás dela, no sentido do giro (0..entre)
+      const rel = (((s * (alfa - r.angulo)) % entre) + entre) % entre;
+      const atras = rel - entre;   // (o mesmo, medido da pá da frente: negativo = atrás dela)
+      let desloca;
+      if (rel < folga) desloca = folga - rel;                          // dentro da face da pá
+      else if (atras > -(D + folga)) desloca = folga - atras;           // a pá passou por cima dela
+      else continue;
+      const a2 = alfa + s * desloca, ca = Math.cos(a2), sa = Math.sin(a2);
+      b.corpo.setTranslation({ x: m(cx + ca * dist), y: m(cy + sa * dist) }, true);
+      const v = b.corpo.linvel(), tx = -sa * s, ty = ca * s;
+      const radial = v.x * ca + v.y * sa, lado = Math.max(v.x * tx + v.y * ty, m(w * dist));
+      b.corpo.setLinvel({ x: ca * radial + tx * lado, y: sa * radial + ty * lado }, true);
+    }
+  }
+}
 // ---------- PULO DA PAREDE (30/11, ideia e números do usuário) ----------
 // Batida MUITO forte e bem de frente numa parede com rampa: a bolinha pode
 // passar POR CIMA da parede (um pulinho, sem bater em nada) e, do outro lado,
@@ -873,7 +993,14 @@ export function passo(sim) {
 // parede ou no miolo fino da Divisão/Junção — o usuário achou ENGRAÇADO e
 // quis assim, 30/11: a corrida acaba mesmo assim, ver corrida.js
 // PARADAS_PARA_A_PAREDE, e a parede da morte as pega).
-export const SALTO_DA_PAREDE = { ligado: true, limite: 8, limiteDaRoleta: 18, angulo: 65, chance: 0.5, encosta: 2, conferirPouso: false };
+// 01/12, pedidos do usuário: limite 8 → 10 m/s e roleta 18 → 22 m/s; depois, com o chão
+// mais lento (2,5), limite 6,5 (os pulos continuam parecidos) e roleta 18 ("que caia um
+// pouco pela roleta": ~4% numa roleta padrão com 1.000)
+// alcance: até quantos px além da linha da parede o pulo vai (01/12, pedido do
+// usuário: era ~26); primeiro: de onde começa a procurar chão; chancePousar:
+// achou a pista do lado no caminho = chance de pousar nela (senão cai no vão;
+// 01/12: 1 = sempre pousa, pedido do usuário)
+export const SALTO_DA_PAREDE = { ligado: true, limite: 6.5, limiteDaRoleta: 18, angulo: 65, chance: 0.5, encosta: 2, conferirPouso: false, alcance: 70, primeiro: 24, chancePousar: 1 };
 // ---------- CHOQUE NO AR (30/11, pedido do usuário) ----------
 // Bolinhas de CANHÕES DIFERENTES que se encontram no ar (perto no chão e na
 // mesma altura) batem como bolas de verdade (massas iguais, `quique`) e seguem
@@ -946,6 +1073,16 @@ function lugarDePouso(sim, x, y) {
   }
   return "bom";
 }
+// Quem está perto da boca de um Funil (fora do cano) neste passo: a lista é
+// feita UMA vez por passo e por Funil (quem espera vaga no cano só confere ela)
+function bolinhasPertoDaBoca(sim, f) {
+  const guardado = sim.pertoDaBoca || (sim.pertoDaBoca = new Map()), g = guardado.get(f);
+  if (g && g.passo === sim.passos) return g.lista;
+  const R2 = (Math.max(f.bocaFundo, f.bocaLargura) / 2 + 3 * RAIO) ** 2, lista = [];
+  for (const o of sim.bolinhas) if (o.viva && !o.tubo && !o.voo && (o.x - f.boca[0]) ** 2 + (o.y - f.boca[1]) ** 2 < R2) lista.push(o);
+  guardado.set(f, { passo: sim.passos, lista });
+  return lista;
+}
 // Pula a parede? (chamado depois do passo, com a bolinha no chão)
 function talvezPularAParede(sim, b) {
   const S = SALTO_DA_PAREDE, vx = b.vx0, vy = b.vy0;
@@ -969,16 +1106,35 @@ function talvezPularAParede(sim, b) {
     b.quique = { passo: sim.passos, altura: Math.min(24, 6 + vn * 1.2) };
     return false;
   }
-  // o pulo: segue na velocidade de antes da batida, por cima da parede, até
-  // passar dela (o centro a ~1 bolinha do outro lado)
-  const passos = Math.max(2, Math.ceil((2 * CONTATO + RAIO) / (vn * ESCALA * PASSO)));
+  // o pulo: segue na velocidade de antes da batida, por cima da parede.
+  // PULO MAIS LONGO + PISTA DO LADO (01/12, pedido do usuário): vai até
+  // S.alcance px depois da linha da parede (era ~26) e, nesse caminho, procura
+  // um chão bom (lugarDePouso) — a pista do lado. Achou: chancePousar de pousar
+  // nele (pousa logo depois de entrar no chão); senão cai no vão antes dele.
+  // Sem chão no caminho: vai até o alcance (e cai, se ali não tiver chão).
+  const rapida = Math.hypot(vx, vy), ux = vx / rapida, uy = vy / rapida, cos = vn / rapida;
+  const d = Math.hypot(b.x - p.cx, b.y - p.cy);   // (o centro da bolinha até a linha da parede)
+  const ate = (n) => (d + n) / cos;               // (px andados até ficar n px além da linha da parede)
+  const ondeFica = (n) => lugarDePouso(sim, b.x + ux * ate(n), b.y + uy * ate(n));
+  let pouso = S.alcance, vao = null, chao = null;
+  for (let n = S.primeiro; n <= S.alcance; n += 4) {
+    const onde = ondeFica(n);
+    if (onde === "bom") { chao = n; break; }
+    if (onde === "fora") vao = n;
+  }
+  if (chao !== null) {
+    // (pista encostada, sem vão no meio: não tem onde cair, pousa)
+    if (vao === null || sorte() < S.chancePousar) pouso = ondeFica(chao + 8) === "bom" ? chao + 8 : chao;   // (um pouco para dentro)
+    else pouso = vao;   // (errou: cai no vão antes da pista do lado)
+  }
+  const passos = Math.max(2, Math.ceil(ate(pouso) / (rapida * ESCALA * PASSO)));
   // (pousaria em cima/dentro de uma parede ou num vão fechado: a parede segura)
   if (S.conferirPouso && lugarDePouso(sim, b.x + vx * ESCALA * PASSO * passos, b.y + vy * ESCALA * PASSO * passos) === "ruim") return false;
   b.corpo.setLinvel({ x: vx, y: vy }, true);
   b.corpo.setLinearDamping(0);
   b.colisor.setCollisionGroups(0);
-  b.voo = { inicio: sim.passos, fim: sim.passos + passos, altura: Math.min(40, 12 + vn * 1.2), canhao: null, de: [b.x, b.y], salto: true };
-  (sim.saltos || (sim.saltos = [])).push({ id: b.id, x: p.cx, y: p.cy, vn, passo: sim.passos, roleta: !!roleta });
+  b.voo = { inicio: sim.passos, fim: sim.passos + passos, altura: Math.min(48, (12 + vn * 1.2) * Math.sqrt(Math.max(1, pouso / 26))), canhao: null, de: [b.x, b.y], salto: true };
+  (sim.saltos || (sim.saltos = [])).push({ id: b.id, x: p.cx, y: p.cy, vn, passo: sim.passos, roleta: !!roleta, ladoAchado: chao !== null, pouso });
   return true;
 }
 // Choque no ar entre bolinhas de canhões diferentes (depois do passo)

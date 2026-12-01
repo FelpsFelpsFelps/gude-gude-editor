@@ -83,7 +83,7 @@ const PONTA = 80;
 // DESCIDA DA LARGADA (28/11, pedido do usuário: "um boostzinho no começo, como
 // uma descida inicial"): m/s² a mais nas zonas do COMEÇO (a caixa e o trecho
 // que afina até o corredor), somados à inclinação de sempre
-export const DESCIDA_DA_LARGADA = 4;
+export const DESCIDA_DA_LARGADA = 7;   // (01/12, pedido do usuário: 4 → 7 — "na largada pode ser rápido mesmo"; o chão ficou 2,5)
 
 export const BLOCOS = {
   comeco: {
@@ -299,10 +299,23 @@ export const BLOCOS = {
     // lado, desce reto se entrar no meio; cano reto por baixo; tamanho fixo)
     nome: "Funil", grupo: "Peças", icone: "tornado", larguraFixa: true,
     descricao: "Uma bacia que afunda até um buraco no meio. Entrando pelo meio, a bolinha desce direto; entrando de lado, ela fica girando até cair. Sai por um cano por baixo, logo depois da bacia.",
-    params: [numero("mira", "Por onde entra", -100, 100, 25, 100, "%"), fixo(numero("raio", "Tamanho da bacia", 600, 600, 50, 600)), corredor()],
-    aplicar(t, p) { t.funil3d({ mira: p.mira / 100, raio: p.raio }); },
+    // PINOS NO MEIO (01/12, pedido do usuário): 0 a 3 pinos num círculo em volta
+    // do buraco (não no buraco); 0 = o Funil de sempre
+    params: [numero("mira", "Por onde entra", -100, 100, 25, 100, "%"), fixo(numero("raio", "Tamanho da bacia", 600, 600, 50, 600)), corredor(),
+             numero("pinos", "Pinos no meio", 0, 3, 1, 0)],
+    aplicar(t, p) { t.funil3d({ mira: p.mira / 100, raio: p.raio, pinos: p.pinos }); },
     // a alça fica no centro da bacia: puxar para o lado muda por onde o canal entra
     alcas: (p) => { const { S, c } = centroDoFunil3d(p.mira / 100, p.corredor, p.raio); return [linear("mira", [S, c], [0, -1], 100 / maximoDaMira(p.corredor, p.raio)), ...lados("corredor", 40, p.corredor)]; },
+  },
+  // LIGAÇÃO (01/12, pedido do usuário): trecho livre em curva entre duas pontas;
+  // o FIM é arrastado no editor (alça da ponta) e encaixa numa ponta livre
+  ligacao: {
+    nome: "Ligação", grupo: "Pista", icone: "vector-spline",
+    descricao: "Um trecho em curva que liga a ponta de agora a qualquer outra: arraste a ponta dele até onde quiser.",
+    params: [fixo(numero("fim_x", "Fim (para a frente)", -3000, 3000, 1, 500)), fixo(numero("fim_y", "Fim (para o lado)", -3000, 3000, 1, 0)),
+             fixo(numero("fim_giro", "Giro do fim", -180, 180, 1, 0, "°")), corredor()],
+    aplicar(t, p) { t.ligacao(p.fim_x, p.fim_y, p.fim_giro); },
+    alcas: () => [],
   },
   turbo_solto: {
     nome: "Turbo", grupo: "Soltos", icone: "bolt", solto: true,
@@ -609,8 +622,8 @@ export function montarPista(definicao, { quantas = 1000, lados = true } = {}) {
     for (const u of g.bumpers || []) { const bu = { ...u, centro: P(u.centro) }; pista.bumpers.push(bu); formas.push(contornoDoBumper(bu)); }
     for (const c of g.caixas || []) { const cx = { ...c, centro: P(c.centro), angulo: (c.angulo || 0) + T.angulo }; pista.caixas.push(cx); formas.push(cantosDaCaixa(cx)); }
     for (const r of g.rotores || []) pista.rotores.push({ ...r, centro: P(r.centro) });
-    for (const c of g.canhoes || []) pista.canhoes.push({ ...c, gatilho: [...P(c.gatilho.slice(0, 2)), ...P(c.gatilho.slice(2))], dir: D(c.dir), de: P(c.de) });
-    for (const f of g.funis || []) pista.funis.push({ ...f, centro: P(f.centro), boca: P(f.boca), dir: D(f.dir) });
+    for (const c of g.canhoes || []) pista.canhoes.push({ ...c, gatilho: [...P(c.gatilho.slice(0, 2)), ...P(c.gatilho.slice(2))], dir: D(c.dir), de: P(c.de), bloco: b.id });   // (bloco: só para o editor achar o canhão)
+    for (const f of g.funis || []) pista.funis.push({ ...f, centro: P(f.centro), boca: P(f.boca), dir: D(f.dir), pinos: (f.pinos || []).map(([x, y, r]) => [...P([x, y]), r]) });
     if (g.arco) pista.arco = { a: P(g.arco.a), b: P(g.arco.b) };
     if (b.tipo === "comeco") {
       // A largada: a caixa local (a grade das bolinhas) + o giro e o lugar

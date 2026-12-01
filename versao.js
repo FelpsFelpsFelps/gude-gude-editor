@@ -13,4 +13,4 @@
 // aviso diz "Pista feita na vX (mais nova que esta): atualize o programa".
 // (Só muda o formato do código — FORMATO em codigo.js — se a regra mudar.)
 
-export const VERSAO_DO_JOGO = "1.5";
+export const VERSAO_DO_JOGO = "1.9";   // (1.9: 01/12, o usuário escolheu o número no LANÇAR — Ligação, Juntar caminhos, Funil com pinos e poço, editor novo)
