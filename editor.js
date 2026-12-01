@@ -25,8 +25,9 @@
 //  - Pista nova começa VAZIA (28/11); blocos novos vêm com o giro padrão (30°).
 // As pistas ficam no PROGRAMA (pistas_personalizadas.json, com modo "cima").
 
-import { BLOCOS, GIRO_PADRAO, GRUPOS, degrauDe, quantosDegraus, valorDoDegrau, TEMA_DE_CIMA, blocoNovo, conexoesDoBloco, dentroDoPoligono, emSequencia, encadear, encaixar,
+import { BLOCOS, GIRO_PADRAO, GRUPOS, degrauDe, quantosDegraus, valorDoDegrau, TEMA_DE_CIMA, blocoNovo, conectados, conexoesDoBloco, dentroDoPoligono, emSequencia, encadear, encaixar,
          geometriaDoBloco, montarPista, normalizarGiro, parametrosDoBloco, transformacao } from "./blocos.js";
+import { caminhoDaLigacao, ligacaoAtravessa, ligacoesPossiveis } from "./ligacao.js";
 import { desenharCanhaoDeCima, desenharFunilSimples, desenharPistaPequena, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
 import { TEMAS } from "./temas.js";
 import { direcoesDaPista } from "./fisica.js";
@@ -926,6 +927,117 @@ function imaPara(movendo) {
   if (!melhor) return null;
   return { giro: melhor.deles.t - melhor.minha.t, de: melhor.minha.p, para: melhor.deles.p, W: melhor.deles.W };
 }
+// LIGAÇÃO AUTOMÁTICA (pedido do usuário, 01/12, como os conectores do
+// Lucidchart): toda SAÍDA solta ganha um "+" logo à frente; arrastar dele até
+// uma ENTRADA solta de outro bloco cria, entre os dois, as Curvas e Retas na
+// medida exata (ligacao.js). Ninguém sai do lugar; a mais curta que não passa
+// por cima de outro bloco (sem uma assim, a mais curta, com aviso).
+const DISTANCIA_DO_MAIS = 30;   // px na tela, à frente da saída
+function conexoesLivres(qual) {
+  if (!podeMexer() || !analise || !analise.pista) return [];
+  const usadas = new Set();
+  for (const [a, b, i, j] of analise.ligacoes || []) usadas.add(qual === "saidas" ? `${a}:${i}` : `${b}:${j}`);
+  const lista = [];
+  for (const b of analise.pista.blocos) b[qual].forEach((k, i) => { if (k && !usadas.has(`${b.id}:${i}`)) lista.push({ bloco: b.id, i, k }); });
+  return lista;
+}
+// onde fica o "+" de uma saída (no mundo)
+const pontoDoMais = (k) => [k.p[0] + (Math.cos(k.t) * DISTANCIA_DO_MAIS) / cam.zoom, k.p[1] + (Math.sin(k.t) * DISTANCIA_DO_MAIS) / cam.zoom];
+function maisEm(sx, sy) {
+  const alcance = ultimoFoiToque ? 22 : 12;
+  for (const s of conexoesLivres("saidas")) { const [x, y] = paraTela(...pontoDoMais(s.k)); if (Math.hypot(x - sx, y - sy) < alcance) return s; }
+  return null;
+}
+// a entrada solta (de outro bloco) mais perto do mouse
+function entradaPerto(wx, wy, menos) {
+  let melhor = null;
+  const alcance = (ultimoFoiToque ? 90 : 60) / cam.zoom;
+  for (const e of conexoesLivres("entradas")) {
+    if (e.bloco === menos) continue;
+    const d = Math.hypot(e.k.p[0] - wx, e.k.p[1] - wy);
+    if (d < alcance && (!melhor || d < melhor.d)) melhor = { ...e, d };
+  }
+  return melhor;
+}
+const MAXIMO_DE_TENTATIVAS = 60;
+function planejarLigacao(de, para, lado = 0) {
+  const opcoes = ligacoesPossiveis(de.k, para.k, lado);
+  if (!opcoes.length) return null;
+  const outros = analise.pista.blocos.filter((b) => b.id !== de.bloco && b.id !== para.bloco && !BLOCOS[b.tipo].solto).map((b) => ({ caixa: b.caixa, formas: b.formas }));
+  for (const o of opcoes.slice(0, MAXIMO_DE_TENTATIVAS)) {
+    const pontos = caminhoDaLigacao(de.k, o.pecas);
+    if (!ligacaoAtravessa(pontos, de.k.W, outros, dentroDoPoligono)) return { ...o, pontos, livre: true };
+  }
+  return { ...opcoes[0], pontos: caminhoDaLigacao(de.k, opcoes[0].pecas), livre: false };
+}
+function criarLigacao(de, para, plano) {
+  let k = de.k;
+  const novos = [];
+  for (const q of plano.pecas) {
+    const b = blocoNovo(q.tipo, proximoId + novos.length, 0, 0, 0);
+    b.params = { ...parametrosDoBloco(q.tipo, q.params), giro: 0 };
+    encaixar(b, "entrada", 0, k);
+    novos.push(b);
+    k = conexoesDoBloco(b).saidas[0];
+  }
+  // (confere de verdade, com as peças montadas, antes de pôr na pista)
+  if (!k || !conectados(k, para.k)) { recado("Não consegui ligar na medida exata: tente de outra saída ou mexa um pouco os blocos.", "erro"); return; }
+  proximoId += novos.length;
+  rascunho.blocos.push(...novos);
+  marcados = new Set(novos.map((b) => b.id));
+  reanalisar();
+  mostrarPainel();
+  const curvas = novos.filter((b) => b.tipo === "curva").length, retas = novos.length - curvas;
+  const pecas = [curvas && `${curvas} ${curvas === 1 ? "curva" : "curvas"}`, retas && `${retas} ${retas === 1 ? "reta" : "retas"}`].filter(Boolean).join(" e ");
+  recado(plano.livre ? `Ligado com ${pecas}.` : `Ligado com ${pecas}, mas passa por cima de outro bloco: afaste os blocos ou desfaça (Ctrl+Z).`, plano.livre ? "ok" : "aviso");
+}
+function desenharLigacao() {
+  if (!podeMexer()) return;
+  const z = cam.zoom, r = 9 / z;
+  // os "+" das saídas soltas
+  if (!arraste || arraste.tipo !== "ligar") {
+    const embaixo = mouseNaTela ? maisEm(...mouseNaTela) : null;
+    for (const s of conexoesLivres("saidas")) {
+      const [x, y] = pontoDoMais(s.k), aceso = embaixo && embaixo.bloco === s.bloco && embaixo.i === s.i;
+      ctx.fillStyle = aceso ? "#fb923c" : "rgba(20, 18, 34, 0.92)"; ctx.strokeStyle = "#fb923c"; ctx.lineWidth = 2 / z;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = aceso ? "#1e1b2e" : "#fed7aa"; ctx.lineWidth = 2.2 / z; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(x - r * 0.5, y); ctx.lineTo(x + r * 0.5, y); ctx.moveTo(x, y - r * 0.5); ctx.lineTo(x, y + r * 0.5); ctx.stroke();
+    }
+    return;
+  }
+  // arrastando: as entradas soltas (os alvos), o caminho que vai sair, ou a linha até o mouse
+  const a = arraste;
+  for (const e of conexoesLivres("entradas")) {
+    if (e.bloco === a.de.bloco) continue;
+    const alvo = a.para && a.para.bloco === e.bloco && a.para.i === e.i;
+    ctx.strokeStyle = alvo ? "#6ee7a8" : "rgba(110, 231, 168, 0.55)"; ctx.lineWidth = (alvo ? 4 : 2) / z;
+    ctx.beginPath(); ctx.arc(e.k.p[0], e.k.p[1], (alvo ? 22 : 16) / z, 0, Math.PI * 2); ctx.stroke();
+  }
+  if (a.plano) {
+    const cor = a.plano.livre ? "110, 231, 168" : "251, 191, 36";
+    ctx.lineJoin = "round"; ctx.lineCap = "butt";
+    ctx.beginPath(); a.plano.pontos.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.strokeStyle = `rgba(${cor}, 0.25)`; ctx.lineWidth = a.de.k.W; ctx.stroke();
+    ctx.setLineDash([14 / z, 10 / z]); ctx.strokeStyle = `rgba(${cor}, 0.95)`; ctx.lineWidth = 3 / z; ctx.stroke(); ctx.setLineDash([]);
+    ctx.lineCap = "round";
+  } else {
+    const [x, y] = pontoDoMais(a.de.k);
+    ctx.setLineDash([10 / z, 8 / z]); ctx.strokeStyle = a.para ? "rgba(248, 113, 113, 0.95)" : "rgba(251, 146, 60, 0.9)"; ctx.lineWidth = 3 / z;
+    ctx.beginPath(); ctx.moveTo(...a.de.k.p); ctx.lineTo(x, y); ctx.lineTo(...a.fim); ctx.stroke(); ctx.setLineDash([]);
+  }
+  // o texto ao lado do mouse
+  const texto = !a.para ? "Solte numa entrada solta (verde)" : !a.plano ? "Não dá para ligar estas duas" : a.plano.livre ? "Solte para ligar" : "Passa por cima de outro bloco";
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const [sx, sy] = paraTela(...a.fim);
+  ctx.font = `600 ${13 * dpr}px system-ui, sans-serif`;
+  const lw = ctx.measureText(texto).width + 14 * dpr, bx = sx * dpr + 16 * dpr, by = sy * dpr + 12 * dpr;
+  ctx.fillStyle = "rgba(20, 18, 34, 0.92)"; ctx.strokeStyle = "rgba(196, 181, 253, 0.7)"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.roundRect(bx, by, lw, 22 * dpr, 6 * dpr); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#ede9fe"; ctx.textBaseline = "middle"; ctx.fillText(texto, bx + 7 * dpr, by + 11 * dpr);
+  ctx.restore();
+}
+
 // CELULAR (30/11): tela de toque ou estreita. Sem as alças ("Photoshop"), as
 // barras do painel viram botões que abrem a barra (pedidos do usuário)
 const ehCelular = () => matchMedia("(hover: none), (max-width: 760px)").matches;
@@ -977,6 +1089,8 @@ tela.addEventListener("pointerdown", (e) => {
                 inicio: [wx, wy], valor: alca.param ? parametrosDoBloco(blocoPorId(alca.bloco).tipo, blocoPorId(alca.bloco).params)[alca.param] : 0 };
     return;
   }
+  const mais = podeMexer() ? maisEm(sx, sy) : null;
+  if (mais) { arraste = { tipo: "ligar", de: mais, fim: [wx, wy], para: null, plano: null, chave: "", lado: 0 }; return; }
   const id = blocoEm(wx, wy);
   if (id !== null) {
     if (e.ctrlKey || e.metaKey) { if (marcados.has(id)) marcados.delete(id); else marcados.add(id); mostrarPainel(); return; }
@@ -1006,7 +1120,23 @@ tela.addEventListener("pointermove", (e) => {
   const [wx, wy] = paraMundo(sx, sy);
   if (!arraste) {
     pairando = blocoEm(wx, wy);
-    tela.style.cursor = botaoDoBlocoEm(sx, sy) ? "pointer" : alcaEm(sx, sy) ? "crosshair" : pairando !== null ? "move" : "";
+    tela.style.cursor = botaoDoBlocoEm(sx, sy) ? "pointer" : alcaEm(sx, sy) ? "crosshair" : maisEm(sx, sy) ? "copy" : pairando !== null ? "move" : "";
+    return;
+  }
+  if (arraste.tipo === "ligar") {
+    arraste.fim = [wx, wy];
+    // O PUXÃO (01/12, bug visto pelo usuário: puxava para a direita e a curva
+    // saía para a esquerda): o lado para onde o mouse saiu do "+" (à direita
+    // ou à esquerda de quem anda na saída) decide a 1ª curva. Voltando até o
+    // "+", decide de novo
+    const k = arraste.de.k, [mx, my] = pontoDoMais(k);
+    if (Math.hypot(wx - mx, wy - my) * cam.zoom < 14) arraste.lado = 0;
+    else if (!arraste.lado) {
+      const lateral = (wx - mx) * -Math.sin(k.t) + (wy - my) * Math.cos(k.t);
+      if (Math.abs(lateral) * cam.zoom >= 20) arraste.lado = Math.sign(lateral);
+    }
+    const para = entradaPerto(wx, wy, arraste.de.bloco), chave = para ? `${para.bloco}:${para.i}:${arraste.lado}` : "";
+    if (chave !== arraste.chave) { arraste.chave = chave; arraste.para = para; arraste.plano = para ? planejarLigacao(arraste.de, para, arraste.lado) : null; }
     return;
   }
   if (arraste.tipo === "camera") { cam.x = arraste.cx - (e.clientX - arraste.sx) / cam.zoom; cam.y = arraste.cy - (e.clientY - arraste.sy) / cam.zoom; return; }
@@ -1080,6 +1210,13 @@ tela.addEventListener("pointermove", (e) => {
 });
 tela.addEventListener("pointerup", (e) => {
   if (soltarDedo(e)) return;
+  if (arraste && arraste.tipo === "ligar") {
+    const a = arraste;
+    arraste = null;
+    if (a.para && a.plano) criarLigacao(a.de, a.para, a.plano);
+    else if (a.para) recado("Não dá para ligar estas duas só com Curvas e Retas: aproxime ou afaste um pouco os blocos.", "aviso");
+    return;
+  }
   // (o arrasto terminou: a pista completa, com o histórico)
   if (arraste && ((arraste.tipo === "mover" && arraste.moveu) || arraste.tipo === "alca")) { montagemPendente = false; reanalisar(); }
   // (clique no vazio, sem arrastar a câmera: desmarca)
@@ -1624,6 +1761,7 @@ function quadro(agora = performance.now()) {
         ctx.beginPath(); ctx.moveTo(x + Math.cos(k.t) * r * 2.2, y + Math.sin(k.t) * r * 2.2); ctx.lineTo(x + nx * r, y + ny * r); ctx.lineTo(x - nx * r, y - ny * r); ctx.closePath(); ctx.fill();
       }
     }
+    desenharLigacao();
     if (setas.length) {
       // (de longe, uma seta a cada 2, 4, 8... pontos da grade, e maior: sempre
       // ~30 px na tela entre elas — antes a pista toda virava uma mancha amarela)
