@@ -728,7 +728,7 @@ export class Tartaruga {
   // direção da entrada (a mecânica justifica o pequeno desvio para o lado).
   // TAMANHO FIXO (decisão do usuário): bacia de RAIO 600 px (28/11, escolhida
   // no visor depois da medição; era 300), buraco de 3 bolinhas.
-  funil3d({ mira = 0.5, raio = 600, pinos = 0 } = {}) {
+  funil3d({ mira = 0.5, raio = 600, pinos = 0, saida = 0 } = {}) {
     const W0 = this.W, W = this.alvo ? this.alvo.W : this.W, R = raio, H = 3 * RAIO, canal = 260;
     this.alvo = null; this.W = W;
     const t0 = this.t, u = this.u, n = this.n, o = [...this.p];
@@ -797,12 +797,21 @@ export class Tartaruga {
     // da caixa, ENCOSTADO na parede de trás dela (sem chão atrás); as bolinhas
     // saem numa faixa no meio dele. bocaFundo/bocaLargura = o buraco (sem a
     // borda de 7 px do cano); boca = o centro dele.
-    const fundoDaCaixa = [C[0] + u[0] * (R + 60), C[1] + u[1] * (R + 60)], bocaFundo = BOCA_DO_FUNIL.fundo, bocaLargura = W - 32;
+    // DIREÇÃO DA SAÍDA (01/12, pedido do usuário): a caixa fica em volta da bacia,
+    // no ângulo escolhido (de 45 em 45°, como a Roleta). Se ela batesse no CANAL
+    // de entrada (o vão da parede da bacia, onde ele chega), volta de 45 em 45°
+    // em direção ao 0 até caber. 0° = exatamente o de antes.
+    const vaoMeio = (fE + fD) / 2 + Math.PI, vaoMeia = Math.PI - (fD - fE) / 2, caixaMeia = Math.atan((W / 2 + 40) / (R + 60));
+    const distAng = (a, b) => { let d = ((a - b) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI; return Math.abs(d); };
+    let graus = Math.max(-135, Math.min(135, Math.round((saida || 0) / 45) * 45));
+    while (graus !== 0 && distAng(rad(graus), vaoMeio) < vaoMeia + caixaMeia + rad(12)) graus -= Math.sign(graus) * 45;
+    const us = graus ? [Math.cos(t0 + rad(graus)), Math.sin(t0 + rad(graus))] : u;
+    const fundoDaCaixa = [C[0] + us[0] * (R + 60), C[1] + us[1] * (R + 60)], bocaFundo = BOCA_DO_FUNIL.fundo, bocaLargura = W - 32;
     const atras = ESPESSURA / 2 + 7 + bocaFundo / 2;   // (a face da parede + a borda do cano + meio buraco)
-    const boca = [fundoDaCaixa[0] + u[0] * atras, fundoDaCaixa[1] + u[1] * atras];
-    this.funis.push({ centro: C, raio: R, buraco: H, boca, dir: [...u], largura: W, giro: c <= 0 ? 1 : -1, pinos: pinosDoFunil, bocaFundo, bocaLargura });
+    const boca = [fundoDaCaixa[0] + us[0] * atras, fundoDaCaixa[1] + us[1] * atras];
+    this.funis.push({ centro: C, raio: R, buraco: H, boca, dir: [...us], largura: W, giro: c <= 0 ? 1 : -1, pinos: pinosDoFunil, bocaFundo, bocaLargura });
     this.andou(o); this.andou(em(canal, 0)); this.andou(C); this.andou(boca);
-    this.p = fundoDaCaixa; this.t = t0;
+    this.p = fundoDaCaixa; this.t = graus ? t0 + rad(graus) : t0;
     const fundo = [...this.p];
     // (cantos de trás com raio 20: com 50 a curva entrava na boca retangular)
     this.esq = [fundo, [...this.lado(fundo, -1), 20]]; this.dir = [fundo, [...this.lado(fundo, 1), 20]];

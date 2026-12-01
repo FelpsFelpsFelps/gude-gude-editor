@@ -293,10 +293,38 @@ export function criarMundo(RAPIER, pista, { ajuste = AJUSTE_PADRAO } = {}) {
   }
   return sim;
 }
-export function colocarBolinhas(sim, { quantas = 100, semente = 1 } = {}) {
+// CHECKPOINT DO TESTE (01/12, pedido do usuário: "não ter que testar TUDO desde o
+// começo toda vez"): os lugares de `quantas` bolinhas no checkpoint — fileiras de
+// até 5 lado a lado, da bandeira para TRÁS, seguindo a direção da pista (numa
+// curva as fileiras acompanham a curva); só onde há chão e longe das paredes.
+// Só o lugar onde nascem muda: a física é a de sempre.
+export function lugaresNoCheckpoint(pista, ponto, quantas = 30) {
+  const direcao = direcoesDaPista(pista), passoDaFila = RAIO * 2.4, folga = RAIO + ESPESSURA / 2 + 2;
+  const noChao = (x, y) => (pista.pisos || []).some((q) => dentroDoPoligono(x, y, q));
+  const longeDasParedes = (x, y) => !(pista.paredes || []).some(([x1, y1, x2, y2]) => {
+    const dx = x2 - x1, dy = y2 - y1, n = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / n));
+    return Math.hypot(x - x1 - t * dx, y - y1 - t * dy) < folga;
+  });
+  const lugares = [], perto = (x, y) => lugares.some(([a, b]) => Math.hypot(a - x, b - y) < RAIO * 2.2);
+  let c = [ponto[0], ponto[1]];
+  for (let fila = 0; fila < 80 && lugares.length < quantas; fila++) {
+    const d = direcao(c[0], c[1]);
+    if (!d) break;
+    const ux = d.ux, uy = d.uy, nx = -uy, ny = ux;
+    for (const k of [0, 1, -1, 2, -2, 3, -3]) {
+      if (lugares.length >= quantas) break;
+      const x = c[0] + nx * k * passoDaFila, y = c[1] + ny * k * passoDaFila;
+      if (noChao(x, y) && longeDasParedes(x, y) && !perto(x, y)) lugares.push([x, y]);
+    }
+    c = [c[0] - ux * passoDaFila, c[1] - uy * passoDaFila];
+  }
+  return lugares;
+}
+export function colocarBolinhas(sim, { quantas = 100, semente = 1, lugares: lugaresDados = null } = {}) {
   const { RAPIER, mundo, pista, ajuste: a } = sim;
   sim.semente = semente;
-  const lugares = lugaresDaLargada(pista, quantas, semente), n = lugares.length;
+  // (lugares dados: o CHECKPOINT do teste; senão, a largada de sempre)
+  const lugares = lugaresDados ? lugaresDados.slice(0, quantas) : lugaresDaLargada(pista, quantas, semente), n = lugares.length;
   for (let i = 0; i < n; i++) {
     const [x, y] = lugares[i], tx = 0, ty = 0;
     const corpo = mundo.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(m(x + tx), m(y + ty))

@@ -2171,3 +2171,30 @@ export function desenharCanhaoDeCima(g, c, paleta) {
   g.restore();
 }
 
+
+// A BANDEIRA do CHECKPOINT do teste (01/12): no editor (onde ela fica) e no TESTE
+// (Início e os números, para escolher onde começa). (x, y) = o pé do mastro, na tela.
+// (01/12, pedidos do usuário: "só a bandeira", "o ícone de bandeira normal do
+// pacote de ícones", "sem fundo"): o ícone "ti-flag-filled" dos Tabler Icons,
+// na cor dela, com um contorno escuro para ver em cima da pista; sempre do mesmo
+// tamanho na TELA. O nome (no teste) numa plaquinha escura em cima.
+export const TAMANHO_DA_BANDEIRA = 44;
+const ICONE_DA_BANDEIRA = String.fromCharCode(0xf67a);   // (ti-flag-filled: o código do ícone no tabler-icons.min.css)
+export function desenharBandeira(g, x, y, cor, nome, acesa = true) {
+  const S = TAMANHO_DA_BANDEIRA, gx = x - S * 5 / 24, gy = y - S * 21 / 24;   // (no ícone, o pé do mastro fica em 5/24, 21/24)
+  g.save();
+  g.globalAlpha = acesa ? 1 : 0.6;
+  g.font = `${S}px "tabler-icons"`; g.textAlign = "left"; g.textBaseline = "top";
+  g.fillStyle = "rgba(2, 6, 23, 0.85)";   // (o contorno: o mesmo ícone escuro em volta)
+  for (const [dx, dy] of [[-2, 0], [2, 0], [0, -2], [0, 2], [-1.5, -1.5], [1.5, -1.5], [-1.5, 1.5], [1.5, 1.5]]) g.fillText(ICONE_DA_BANDEIRA, gx + dx, gy + dy);
+  g.fillStyle = cor; g.fillText(ICONE_DA_BANDEIRA, gx, gy);
+  g.globalAlpha = 1;
+  if (nome) {
+    g.font = `700 ${acesa ? 14 : 13}px system-ui, sans-serif`;
+    const w = Math.max(24, g.measureText(nome).width + 14), bx = x - 6, by = y - S - 18;
+    g.beginPath(); g.roundRect(bx, by, w, 22, 6); g.fillStyle = "rgba(15, 23, 42, 0.92)"; g.fill();
+    g.lineWidth = acesa ? 2 : 1.5; g.strokeStyle = cor; g.stroke();
+    g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = acesa ? "#ffffff" : "rgba(226, 232, 240, 0.8)"; g.fillText(nome, bx + w / 2, by + 11);
+  }
+  g.restore();
+}

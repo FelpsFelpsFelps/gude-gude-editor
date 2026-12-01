@@ -23,7 +23,7 @@
 // ErroDeCodigo com um texto curto.
 //
 // VERSÕES (para os códigos antigos continuarem valendo): a 1ª coisa do código
-// é o número do FORMATO (hoje até 2; ver abaixo). As tabelas TIPOS_1 e PARAMETROS_1 são as
+// é o número do FORMATO (hoje até 3; ver abaixo). As tabelas TIPOS_1 e PARAMETROS_1 são as
 // do formato 1 e NUNCA mudam — mesmo que um bloco ganhe outra barra ou outro
 // limite em cima/blocos.js. Mudou o jeito de guardar? Formato 2, com as
 // tabelas dele, e o leitor do 1 fica aqui para sempre. Peça nova = entra no
@@ -36,7 +36,7 @@ import { VERSAO_DO_JOGO } from "./versao.js";
 // "pinos" no fim do funil3d (PARAMETROS_2). O código só sai no formato 2 quando
 // a pista USA algo que o 1 não guarda (um Funil com pinos); senão continua no
 // formato 1, que abre em qualquer versão. A leitura aceita os dois.
-export const FORMATO = 2;
+export const FORMATO = 3;   // (3: 01/12, a direção da saída do Funil)
 export const MAXIMO_DE_BLOCOS = 200;
 export const TAMANHO_DO_NOME = 40;
 export const TAMANHO_DO_AUTOR = 25;
@@ -75,9 +75,13 @@ const PARAMETROS_1 = {
 // Formato 2 = o 1 + o que entrou depois (sempre no FIM da lista de cada bloco;
 // nunca muda depois de lançado: novidade de novo = formato 3)
 const PARAMETROS_2 = { ...PARAMETROS_1, funil3d: [...PARAMETROS_1.funil3d, ["pinos", 0, 3, 1, 0]] };
-const TABELAS = { 1: PARAMETROS_1, 2: PARAMETROS_2 };
+// FORMATO 3 (01/12, depois da 1.9): o 2 + "saida" (a direção da saída) no fim do
+// funil3d. Só sai no 3 quando algum Funil tem a saída virada.
+const PARAMETROS_3 = { ...PARAMETROS_2, funil3d: [...PARAMETROS_2.funil3d, ["saida", -135, 135, 45, 0]] };
+const TABELAS = { 1: PARAMETROS_1, 2: PARAMETROS_2, 3: PARAMETROS_3 };
 // o menor formato que guarda a pista inteira (os blocos já com os padrões)
 function formatoDaPista(blocos) {
+  if (blocos.some((b) => b.tipo === "funil3d" && (b.params.saida || 0) !== 0)) return 3;
   return blocos.some((b) => b.tipo === "funil3d" && (b.params.pinos || 0) !== 0) ? 2 : 1;
 }
 const ALFABETO = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";

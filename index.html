@@ -684,6 +684,9 @@
      leva para a pista. */
   #ed-construcao canvas#ed-tela { touch-action: none; }
   .ed-so-toque { display: none; }
+  .ed-botao-bandeira { padding: 5px 9px; font-size: 17px; touch-action: none; cursor: grab; display: inline-grid; place-items: center; }
+  .ed-botao-bandeira.aceso { background: #b45309; color: #fff; }
+  .ed-botao-bandeira:disabled { opacity: 0.5; cursor: not-allowed; }
   @media (hover: none), (max-width: 760px) {
     .ed-so-toque { display: inline-flex; gap: 6px; }
     .ed-so-toque button { padding: 6px 10px; font-size: 16px; }
@@ -894,6 +897,8 @@
     <div id="ed-ferramentas" class="cartao">
       <label class="ed-chave" title="Perto de uma conexão livre, o bloco encaixa sozinho"><input type="checkbox" id="ed-ima" checked> Ímã</label>
       <label class="ed-chave" title="Mostra o sentido da pista: para onde o chão empurra as bolinhas em cada trecho e nos turbos"><input type="checkbox" id="ed-setas"> Sentido da Pista</label>
+      <!-- (CHECKPOINT do teste, 01/12: arraste a bandeira para uma peça; o Testar pode começar dela) -->
+      <button id="ed-checkpoint" class="ed-botao-bandeira" title="Checkpoint: arraste a bandeira até uma peça. No Testar, escolha começar dela (30 bolinhas)" aria-label="Checkpoint"><i class="ti ti-flag" aria-hidden="true"></i></button>
       <!-- (só em tela de toque/celular: o que no computador é tecla) -->
       <span class="ed-so-toque">
         <button id="ed-desfazer-toque" title="Desfazer" aria-label="Desfazer"><i class="ti ti-arrow-back-up" aria-hidden="true"></i></button>

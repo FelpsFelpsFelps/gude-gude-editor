@@ -302,8 +302,11 @@ export const BLOCOS = {
     // PINOS NO MEIO (01/12, pedido do usuário): 0 a 3 pinos num círculo em volta
     // do buraco (não no buraco); 0 = o Funil de sempre
     params: [numero("mira", "Por onde entra", -100, 100, 25, 100, "%"), fixo(numero("raio", "Tamanho da bacia", 600, 600, 50, 600)), corredor(),
-             numero("pinos", "Pinos no meio", 0, 3, 1, 0)],
-    aplicar(t, p) { t.funil3d({ mira: p.mira / 100, raio: p.raio, pinos: p.pinos }); },
+             numero("pinos", "Pinos no meio", 0, 3, 1, 0),
+             // DIREÇÃO DA SAÍDA (01/12, pedido do usuário: "alterar a saída do Funil, parecido
+             // com a Roleta"): a caixa da saída em volta da bacia, de 45 em 45°; 0 = reto
+             numero("saida", "Direção da saída", -135, 135, 45, 0, "°")],
+    aplicar(t, p) { t.funil3d({ mira: p.mira / 100, raio: p.raio, pinos: p.pinos, saida: p.saida }); },
     // a alça fica no centro da bacia: puxar para o lado muda por onde o canal entra
     alcas: (p) => { const { S, c } = centroDoFunil3d(p.mira / 100, p.corredor, p.raio); return [linear("mira", [S, c], [0, -1], 100 / maximoDaMira(p.corredor, p.raio)), ...lados("corredor", 40, p.corredor)]; },
   },
@@ -512,6 +515,21 @@ export function transformacao(b) {
   return { ponto, dir, angulo: a, x: x0, y: y0 };
 }
 // As conexões do bloco no mundo: {entradas, saidas, entrada, saida}; cada uma {p, t (radianos), W}
+// O TESTE do editor roda também sem o Final (01/12, pedido do usuário: testar um
+// pedaço a partir do CHECKPOINT): vale se o único problema é a falta dele
+// Quanto do caminho da pista (pista.caminho, a partir do Começo) fica antes do
+// ponto — para pôr os CHECKPOINTS do teste na ordem da pista (01/12)
+export function distanciaNoCaminho(pista, [x, y]) {
+  const c = (pista && pista.caminho) || []; let melhor = Infinity, onde = 0, andado = 0;
+  for (let i = 1; i < c.length; i++) {
+    const [ax, ay] = c[i - 1], [bx, by] = c[i], dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2));
+    const d = Math.hypot(x - ax - t * dx, y - ay - t * dy), L = Math.sqrt(l2);
+    if (d < melhor) { melhor = d; onde = andado + t * L; }
+    andado += L;
+  }
+  return onde;
+}
+export const podeTestar = (analise) => !!analise && !!analise.pista && analise.erros.every((e) => e.semFinal);
 export function conexoesDoBloco(b, quantas = 1000) {
   if (!BLOCOS[b.tipo]) return { entradas: [], saidas: [], entrada: null, saida: null };
   const g = geometriaDoBloco(b.tipo, b.params, quantas), T = transformacao(b);
@@ -572,7 +590,7 @@ export function montarPista(definicao, { quantas = 1000, lados = true } = {}) {
   const comecos = blocos.filter((b) => b.tipo === "comeco"), finais = blocos.filter((b) => BLOCOS[b.tipo].final);
   if (!comecos.length) erros.push({ texto: "Falta o Começo." });
   if (comecos.length > 1) erros.push({ texto: "Só pode haver um Começo.", bloco: comecos[1].id });
-  if (!finais.length) erros.push({ texto: "Falta o Final." });   // (só isso: pedido do usuário, 30/11)
+  if (!finais.length) erros.push({ texto: "Falta o Final.", semFinal: true });   // (só isso: pedido do usuário, 30/11; semFinal: o TESTE deixa rodar assim — 01/12)
   if (finais.length > 1) erros.push({ texto: "Só pode haver uma chegada: o Final: Reta ou o Final: Arco.", bloco: finais[1].id });
   const pista = { nome: (definicao && definicao.nome) || "Pista", tema: (definicao && definicao.tema) || TEMA_DE_CIMA, modo: "cima",
                   paredes: [], ladoDasParedes: [], blocoDaParede: [], blocoDoPiso: [], postes: [], zonas: [], pisos: [], obstaculos: [], turbos: [], rotores: [], canhoes: [], funis: [], bumpers: [], caixas: [], arco: null, blocos: [], caminho: [] };

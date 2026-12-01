@@ -26,8 +26,8 @@
 // As pistas ficam no PROGRAMA (pistas_personalizadas.json, com modo "cima").
 
 import { BLOCOS, GIRO_PADRAO, GRUPOS, degrauDe, quantosDegraus, valorDoDegrau, TEMA_DE_CIMA, blocoNovo, conexoesDoBloco, dentroDoPoligono, emSequencia, encadear, encaixar,
-         geometriaDoBloco, montarPista, normalizarGiro, parametrosDoBloco, transformacao } from "./blocos.js";
-import { desenharCanhaoDeCima, desenharFunilSimples, desenharPistaPequena, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
+         geometriaDoBloco, montarPista, normalizarGiro, parametrosDoBloco, podeTestar, transformacao } from "./blocos.js";
+import { desenharBandeira, desenharCanhaoDeCima, desenharFunilSimples, desenharPistaPequena, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
 import { TEMAS } from "./temas.js";
 import { ELEVACAO_DO_CANHAO, RAIO, direcoesDaPista } from "./fisica.js";
 import { VERSAO_DO_JOGO } from "./versao.js";
@@ -327,17 +327,154 @@ $("ed-salvar").addEventListener("click", salvar);
 $("ed-testar").addEventListener("click", testar);
 $("ed-setas").addEventListener("change", () => { prepararSetas(); });
 
+// CHECKPOINTS DO TESTE (01/12, pedidos do usuário: "um botão para arrastar um
+// CHECK POINT, para não ter que testar tudo desde o começo"; "você arrasta a
+// bandeira para um bloco, então roda a partir dali"; "pode ter 3"): até
+// MAXIMO_DE_CHECKPOINTS bandeiras, cada uma PRESA na peça em que foi solta
+// (rascunho.checkpoints = [{bloco, x, y}] no jeito da peça: a peça anda ou gira,
+// ela vai junto; a peça some, ela some). Só o editor: NÃO vai no código de
+// pista nem é salva com a pista. Arrastar pelo botão da barra do Ímã (com 3,
+// ele fica desabilitado) ou a própria bandeira no mapa (pelo ponto em que foi
+// pega); soltar FORA da pista tira; a lixeira embaixo dela tira. No Testar, as
+// bandeiras Início e Checkpoint 1–3 escolhem onde as bolinhas nascem.
+const MAXIMO_DE_CHECKPOINTS = 3;
+let arrasteDaBandeira = null;   // {sx, sy, qual} (na tela) enquanto ela é arrastada (qual: o índice; -1 = nova, do botão)
+// (01/12, pedido do usuário: "aparecer a lixeira só se clicar na bandeira"):
+// clicar (sem arrastar) numa bandeira a escolhe e mostra a lixeira; clicar em
+// outro lugar tira a escolha
+let bandeiraEscolhida = -1;
+const listaDeCheckpoints = () => (rascunho && Array.isArray(rascunho.checkpoints) ? rascunho.checkpoints : []);
+function checkpointsNoMundo() {
+  const saida = [];
+  for (const c of listaDeCheckpoints()) { const b = blocoPorId(c.bloco); if (b) saida.push(transformacao(b).ponto([c.x, c.y])); }
+  return saida;
+}
+function pecaComChaoEm(wx, wy) {
+  const bl = analise && analise.pista ? analise.pista.blocos : [];
+  for (let k = bl.length - 1; k >= 0; k--) { const b = bl[k]; if (BLOCOS[b.tipo].solto) continue; if (b.formas.some((f) => dentroDoPoligono(wx, wy, f))) return b.id; }
+  return null;
+}
+// O lugar da bandeira numa peça: o MEIO do caminho dela (as bolinhas nascem
+// dali para trás); peça sem caminho = o meio da caixa
+function pontoDaBandeiraNaPeca(id) {
+  const info = infoDe(id);
+  if (!info) return null;
+  const c = info.caminho || [];
+  if (c.length >= 2) {
+    let total = 0; for (let i = 1; i < c.length; i++) total += Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]);
+    let falta = total / 2;
+    for (let i = 1; i < c.length; i++) {
+      const d = Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]);
+      if (d >= falta) { const f = falta / (d || 1); return [c[i - 1][0] + (c[i][0] - c[i - 1][0]) * f, c[i - 1][1] + (c[i][1] - c[i - 1][1]) * f]; }
+      falta -= d;
+    }
+  }
+  return [(info.caixa.x1 + info.caixa.x2) / 2, (info.caixa.y1 + info.caixa.y2) / 2];
+}
+function tirarCheckpoint(qual) {
+  bandeiraEscolhida = -1;
+  rascunho.checkpoints = listaDeCheckpoints().filter((_, i) => i !== qual);
+  mostrarBotaoDaBandeira(); recado("Checkpoint tirado.", "ok");
+}
+function soltarBandeira(sx, sy, qual = -1) {
+  const [wx, wy] = paraMundo(sx, sy), id = pecaComChaoEm(wx, wy);
+  // (01/12, pedido do usuário: "se arrastar o checkpoint para fora, você tira ele")
+  if (id === null) { if (qual >= 0) tirarCheckpoint(qual); else recado("Solte a bandeira em cima de uma peça da pista.", "aviso"); return; }
+  const T = transformacao(blocoPorId(id)), dx = wx - T.x, dy = wy - T.y, c = Math.cos(-T.angulo), s = Math.sin(-T.angulo);
+  const ponto = { bloco: id, x: dx * c - dy * s, y: dx * s + dy * c }, lista = listaDeCheckpoints().filter((q) => blocoPorId(q.bloco));
+  if (qual >= 0 && qual < lista.length) lista[qual] = ponto;
+  else if (lista.length < MAXIMO_DE_CHECKPOINTS) lista.push(ponto);
+  else { recado(`No máximo ${MAXIMO_DE_CHECKPOINTS} checkpoints.`, "aviso"); return; }
+  rascunho.checkpoints = lista;
+  mostrarBotaoDaBandeira();
+  if (qual < 0) recado("Checkpoint marcado: no Testar, clique na bandeira dele para começar dali.", "ok");
+}
+// (o botão: desabilitado no lugar com 3 — botões não somem)
+function mostrarBotaoDaBandeira() {
+  const b = $("ed-checkpoint"); if (!b) return;
+  const n = checkpointsNoMundo().length;
+  b.classList.toggle("aceso", n > 0);
+  b.disabled = n >= MAXIMO_DE_CHECKPOINTS || !podeMexer();
+  b.title = n >= MAXIMO_DE_CHECKPOINTS ? `Já tem ${MAXIMO_DE_CHECKPOINTS} checkpoints: tire um (lixeira embaixo dele) para pôr outro` : "Checkpoint: arraste a bandeira até uma peça. No Testar, escolha começar dela (30 bolinhas)";
+}
+// (na tela: o pé do mastro de cada uma e a lixeira embaixo)
+const bandeirasNaTela = () => checkpointsNoMundo().map((p) => paraTela(p[0], p[1]));
+const lixeiraDaBandeira = (q) => ({ x: q[0] + 12 - LADO_DO_BOTAO / 2, y: q[1] + 14, L: LADO_DO_BOTAO });
+function bandeiraEm(sx, sy) { const l = bandeirasNaTela(); for (let i = l.length - 1; i >= 0; i--) { const q = l[i]; if (sx >= q[0] - 12 && sx <= q[0] + 36 && sy >= q[1] - 44 && sy <= q[1] + 10) return i; } return -1; }
+function lixeiraEm(sx, sy) { const q = bandeirasNaTela()[bandeiraEscolhida]; if (!q) return -1; const k = lixeiraDaBandeira(q); return sx >= k.x && sx <= k.x + k.L && sy >= k.y && sy <= k.y + k.L ? bandeiraEscolhida : -1; }
+// (01/12, o usuário: "você não arrasta no ponto que clicou" — pegando a bandeira
+// no mapa, ela continua presa no ponto em que foi pega: guarda a diferença
+// entre o PÉ DO MASTRO e o mouse; vinda do botão, o pé fica no mouse)
+function comecarArrasteDaBandeira(e, qual = -1) {
+  if (!podeMexer()) return;
+  if (qual < 0 && checkpointsNoMundo().length >= MAXIMO_DE_CHECKPOINTS) return;
+  e.preventDefault();
+  const r = tela.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, pe = qual >= 0 ? bandeirasNaTela()[qual] : null;
+  const ox = pe ? pe[0] - mx : 0, oy = pe ? pe[1] - my : 0;
+  // ÍMÃ (01/12, pedido do usuário: "ela vai pulando de bloco em bloco até você
+  // soltar"): com o pé do mastro em cima de uma peça, a bandeira PULA para o
+  // meio do caminho dela; fora das peças, segue o mouse (e soltar ali tira)
+  // (01/12, pedido do usuário: "não dê para colocar 2 checkpoints no mesmo bloco":
+  // a peça que já tem OUTRO checkpoint não puxa a bandeira)
+  const ocupada = (id) => listaDeCheckpoints().some((c, i) => i !== qual && c.bloco === id);
+  const onde = (x, y) => {
+    const [wx, wy] = paraMundo(x, y), id0 = pecaComChaoEm(wx, wy), jaTem = id0 !== null && ocupada(id0), id = jaTem ? null : id0;
+    const q = id !== null ? pontoDaBandeiraNaPeca(id) : null;
+    if (!q) return { sx: x, sy: y, qual, bloco: null, jaTem };
+    const [px, py] = paraTela(q[0], q[1]);
+    return { sx: px, sy: py, qual, bloco: id };
+  };
+  arrasteDaBandeira = onde(mx + ox, my + oy);
+  const mover = (ev) => { const r2 = tela.getBoundingClientRect(); arrasteDaBandeira = onde(ev.clientX - r2.left + ox, ev.clientY - r2.top + oy); };
+  const soltar = (ev) => {
+    window.removeEventListener("pointermove", mover); window.removeEventListener("pointerup", soltar); window.removeEventListener("pointercancel", soltar);
+    const r2 = tela.getBoundingClientRect(), fim = onde(ev.clientX - r2.left + ox, ev.clientY - r2.top + oy);
+    arrasteDaBandeira = null;
+    if (ev.type !== "pointerup") return;
+    // (só um CLIQUE na bandeira do mapa: ela fica escolhida, com a lixeira; não muda de lugar)
+    if (qual >= 0 && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 5) { bandeiraEscolhida = qual; return; }
+    bandeiraEscolhida = -1;
+    if (fim.bloco !== null) soltarBandeira(fim.sx, fim.sy, qual);
+    else if (fim.jaTem) recado("Essa peça já tem um checkpoint: um por peça.", "aviso");   // (a que estava andando volta para o lugar dela)
+    else if (qual >= 0) tirarCheckpoint(qual);   // (fora das peças ou da tela: tira)
+    else recado("Solte a bandeira em cima de uma peça da pista.", "aviso");
+  };
+  window.addEventListener("pointermove", mover); window.addEventListener("pointerup", soltar); window.addEventListener("pointercancel", soltar);
+}
+$("ed-checkpoint").addEventListener("pointerdown", (e) => comecarArrasteDaBandeira(e, -1));
+function desenharCheckpoint() {
+  const lista = bandeirasNaTela();
+  if (!lista.length && !arrasteDaBandeira) return;
+  ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  lista.forEach((q, i) => {
+    if (arrasteDaBandeira && arrasteDaBandeira.qual === i) return;   // (a que está andando vai no mouse)
+    desenharBandeira(ctx, q[0], q[1], "#f59e0b", "", true);   // (sem nome: pedido do usuário, 01/12)
+    if (!arrasteDaBandeira && podeMexer() && i === bandeiraEscolhida) {
+      // a lixeira, igual à dos blocos
+      const { x: x0, y: y0, L } = lixeiraDaBandeira(q), mx = x0 + L / 2;
+      ctx.beginPath(); ctx.roundRect(x0, y0, L, L, 8); ctx.fillStyle = "rgba(20, 18, 34, 0.94)"; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = "#f87171"; ctx.stroke();
+      ctx.lineWidth = 2.2; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "#fca5a5";
+      ctx.beginPath(); ctx.moveTo(x0 + 9, y0 + 11); ctx.lineTo(x0 + L - 9, y0 + 11); ctx.moveTo(mx - 3, y0 + 8); ctx.lineTo(mx + 3, y0 + 8); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x0 + 11, y0 + 14); ctx.lineTo(x0 + 12.5, y0 + L - 8); ctx.lineTo(x0 + L - 12.5, y0 + L - 8); ctx.lineTo(x0 + L - 11, y0 + 14); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(mx - 3, y0 + 17); ctx.lineTo(mx - 3, y0 + L - 12); ctx.moveTo(mx + 3, y0 + 17); ctx.lineTo(mx + 3, y0 + L - 12); ctx.stroke();
+    }
+  });
+  if (arrasteDaBandeira) desenharBandeira(ctx, arrasteDaBandeira.sx, arrasteDaBandeira.sy, "#f59e0b", "", true);
+  ctx.restore();
+}
 // TESTE: a pista como está AGORA (até sem salvar) roda nesta página, com
 // bolinhas de teste, sem falar com o programa (iniciarTeste em corrida.js)
 function testar() {
   if (!rascunho || !aoTestar) return;
   rascunho.nome = $("ed-nome").value.replace(/\s+/g, " ").trim() || "Pista sem nome";
   reanalisar();
-  if (!analise.ok) { recado(`Para testar: ${analise.erros[0] ? analise.erros[0].texto : "a pista tem um problema."}`, "erro"); return; }
+  // (sem o Final também dá: o teste de um pedaço, a partir do checkpoint — 01/12)
+  const outroErro = analise.erros.find((e) => !e.semFinal);
+  if (!podeTestar(analise)) { recado(`Para testar: ${outroErro ? outroErro.texto : "a pista tem um problema."}`, "erro"); return; }
   arraste = null;
   $("editor").hidden = true;
   fecharTemas();
-  const copia = JSON.parse(JSON.stringify({ nome: rascunho.nome, tema: rascunho.tema, modo: "cima", blocos: rascunho.blocos }));
+  const copia = JSON.parse(JSON.stringify({ nome: rascunho.nome, tema: rascunho.tema, modo: "cima", blocos: rascunho.blocos, checkpoints: checkpointsNoMundo() }));
   const erro = aoTestar(copia, () => {
     $("editor").hidden = false;
     ajustarTela();
@@ -767,21 +904,11 @@ function adicionar(tipo, x, y, giro = GIRO_PADRAO) {
 function adicionarComClique(tipo) {
   const def = BLOCOS[tipo];
   const livre = (id) => { const a = ((analise && analise.avisos) || []).find((x) => x.livre && x.bloco === id && x.saida !== undefined); return a ? a.saida : null; };
-  let alvo = selecionado() !== null && livre(selecionado()) !== null ? selecionado() : null;
-  if (alvo === null && analise && analise.pista) {
-    // o fim do percurso: o último encaixado a partir do COMEÇO (pela 1ª saída)
-    const ligacoes = mapaDeEncaixes(), comeco = rascunho.blocos.find((b) => b.tipo === "comeco");
-    let id = comeco ? comeco.id : null;
-    const vistos = new Set();
-    for (;;) {
-      if (id === null || vistos.has(id)) break;
-      vistos.add(id);
-      const l = ligacoes.find(([a, , i]) => a === id && i === 0) || ligacoes.find(([a]) => a === id);
-      if (!l) break;
-      id = l[1];
-    }
-    if (id !== null && livre(id) !== null) alvo = id;
-  }
+  // (01/12, pedido do usuário: "clicando numa peça ela aparece no MEIO DA TELA;
+  // a não ser que tenha uma peça escolhida: aí vai logo depois dela, encaixada".
+  // Antes, sem nada escolhido, ia para o fim do percurso a partir do Começo.)
+  // Peça escolhida sem saída livre = também no meio da tela.
+  const alvo = selecionado() !== null && livre(selecionado()) !== null ? selecionado() : null;
   let novo;
   if (alvo !== null && !def.solto && !def.semEntrada) {
     novo = adicionar(tipo, 0, 0);
@@ -850,7 +977,7 @@ function espelharSelecao() {
     if (b.tipo === "curva") n.lado = v.lado === 1 ? 0 : 1;
     if ("laterais" in v && b.tipo !== "curva") n.laterais = v.laterais === 1 ? 2 : v.laterais === 2 ? 1 : v.laterais;
     if (b.tipo === "roleta") { n.sentido = -(v.sentido || 1); n.saida = -(v.saida || 0); }
-    if (b.tipo === "funil3d") n.mira = -(v.mira || 0);
+    if (b.tipo === "funil3d") { n.mira = -(v.mira || 0); n.saida = -(v.saida || 0); }   // (a saída também vira, 01/12)
     if (b.tipo === "salao") n.desvio = -(v.desvio || 0);
     b.x = Math.round((2 * cx - b.x) * 1000) / 1000;
     b.params = { ...parametrosDoBloco(b.tipo, { ...b.params, ...n }), giro: def.semGiro ? b.params.giro || 0 : normalizarGiro(180 - (b.params.giro || 0)) };
@@ -1032,6 +1159,23 @@ function blocoEm(wx, wy) {
     if (wx < b.caixa.x1 - 20 || wx > b.caixa.x2 + 20 || wy < b.caixa.y1 - 20 || wy > b.caixa.y2 + 20) continue;
     if (b.formas.some((f) => dentroDoPoligono(wx, wy, f))) return b.id;
   }
+  // (01/12, o usuário: "às vezes clico numa peça para arrastar e começa a seleção
+  // de várias": só o CHÃO contava; a PAREDE — desenhada grossa —, o VÃO do canhão
+  // e os buracos eram "vazio". Agora também a parede mais perto, a até 12 px na
+  // tela + a meia grossura dela, e o vão do canhão entre a boca e o pouso.)
+  const p = analise.pista, folga = 12 / cam.zoom + 9;
+  let melhor = null, dm = folga;
+  (p.paredes || []).forEach(([x1, y1, x2, y2], i) => {
+    const dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((wx - x1) * dx + (wy - y1) * dy) / l2));
+    const d = Math.hypot(wx - x1 - t * dx, wy - y1 - t * dy);
+    if (d < dm && p.blocoDaParede[i] !== undefined) { dm = d; melhor = p.blocoDaParede[i]; }
+  });
+  if (melhor !== null) return melhor;
+  for (const c of p.canhoes || []) {
+    if (c.bloco === undefined || !c.area) continue;
+    const ax = wx - c.de[0], ay = wy - c.de[1], frente = ax * c.dir[0] + ay * c.dir[1], lado = Math.abs(-ax * c.dir[1] + ay * c.dir[0]);
+    if (frente >= 0 && frente <= c.area.perto && lado <= (c.cano || 120) / 2 + 30) return c.bloco;
+  }
   return null;
 }
 // As ALÇAS (como no Photoshop) do bloco escolhido: tamanho (quadradinhos) e
@@ -1132,58 +1276,60 @@ const ACOES_DO_BLOCO = [{ acao: "girar-esq", desenho: "girar-esq" }, { acao: "gi
 // VÁRIOS ESCOLHIDOS (01/12, pedido do usuário: "as opções da seleção, que hoje
 // aparecem do lado direito, embaixo da seleção toda"): −90°, +90°, Copiar,
 // Duplicar e Apagar como botões embaixo da caixa de todos (no computador)
-// JUNTAR CAMINHOS (01/12, pedido do usuário: um jeito fácil, para o público,
-// de juntar dois caminhos que se separaram): com exatamente DUAS saídas livres
-// na escolha, põe uma JUNÇÃO à frente das duas (na direção média, de 45 em 45°
-// a partir da direção delas) e liga cada saída numa entrada dela com uma
-// LIGAÇÃO (a curva livre), sem cruzar (a da esquerda na entrada da esquerda).
-function saidasLivresDaEscolha() {
-  if (!analise) return [];
-  const ocupadas = new Set((analise.ligacoes || []).map((l) => `${l[0]}:${l[2]}`)), lista = [];
-  for (const id of marcados) {
-    const b = blocoPorId(id);
-    if (!b || !BLOCOS[b.tipo]) continue;
-    conexoesDoBloco(b).saidas.forEach((k, i) => { if (!ocupadas.has(`${id}:${i}`)) lista.push({ ...k, bloco: id, i }); });
-  }
-  return lista;
+// JUNTAR CAMINHOS (01/12, pedidos do usuário): SÓ NA JUNÇÃO (ver
+// paresParaAJuncao). Na Divisão e nos vários escolhidos ele criava a Junção à
+// frente das duas pontas — tirado no mesmo dia ("deixar só na Junção").
+// JUNTAR NA JUNÇÃO: para cada ENTRADA LIVRE da Junção escolhida, a SAÍDA LIVRE
+// mais perto (de outra peça; não as que vêm depois da própria Junção; atrás da
+// entrada, até 3.000 px), sem usar a mesma duas vezes; com duas, a da esquerda
+// vai na entrada da esquerda (sem cruzar). Cada par ganha uma LIGAÇÃO.
+let paresGuardados = { analise: null, id: null, pares: [] };   // (LEVE: o botão pergunta a cada quadro; só refaz quando a pista muda)
+function paresParaAJuncao(id) {
+  if (paresGuardados.analise === analise && paresGuardados.id === id) return paresGuardados.pares;
+  const pares = calcularParesParaAJuncao(id);
+  paresGuardados = { analise, id, pares };
+  return pares;
 }
-function juntarCaminhos() {
-  const ss = saidasLivresDaEscolha();
-  if (ss.length !== 2 || !podeMexer()) return;
-  if (rascunho.blocos.length + 3 > MAXIMO_DE_BLOCOS) { avisarLimite(); return; }
-  const [s1, s2] = ss, u1 = [Math.cos(s1.t), Math.sin(s1.t)], u2 = [Math.cos(s2.t), Math.sin(s2.t)];
-  let d = [u1[0] + u2[0], u1[1] + u2[1]];
-  if (Math.hypot(...d) < 0.3) d = u1;
-  // a direção da Junção: a média, presa de 45 em 45° a partir da 1ª saída
-  const base = (s1.t * 180) / Math.PI, media = (Math.atan2(d[1], d[0]) * 180) / Math.PI;
-  const k = Math.round(normalizarGiro(media - base) / PASSO_DO_GIRO), th = ((base + k * PASSO_DO_GIRO) * Math.PI) / 180;
-  const ux = Math.cos(th), uy = Math.sin(th), nx = -uy, ny = ux;
-  const O = [(s1.p[0] + s2.p[0]) / 2, (s1.p[1] + s2.p[1]) / 2];
-  const frente = Math.max(...[s1, s2].map((q) => (q.p[0] - O[0]) * ux + (q.p[1] - O[1]) * uy));
-  const lado = Math.abs((s1.p[0] - s2.p[0]) * nx + (s1.p[1] - s2.p[1]) * ny);
-  const P = [O[0] + ux * (frente + Math.max(320, lado * 0.9)), O[1] + uy * (frente + Math.max(320, lado * 0.9))];
-  // a Junção com o meio das duas entradas em P, virada para th
-  const j = blocoNovo("juncao", novoId(), 0, 0, 0), g = geometriaDoBloco("juncao", j.params);
-  const e0 = g.entradas[0], e1 = g.entradas[1], giro = th - e0.t, M = [(e0.p[0] + e1.p[0]) / 2, (e0.p[1] + e1.p[1]) / 2];
-  const c = Math.cos(giro), si = Math.sin(giro);
-  j.params.giro = normalizarGiro((giro * 180) / Math.PI);
-  j.x = P[0] - (M[0] * c - M[1] * si); j.y = P[1] - (M[0] * si + M[1] * c);
-  const ent = conexoesDoBloco(j).entradas;
-  const ladoDe = (p) => (p[0] - P[0]) * nx + (p[1] - P[1]) * ny;
-  const [sa, sb] = ladoDe(s1.p) <= ladoDe(s2.p) ? [s1, s2] : [s2, s1], [ea, eb] = ladoDe(ent[0].p) <= ladoDe(ent[1].p) ? [ent[0], ent[1]] : [ent[1], ent[0]];
-  const novos = [j];
-  for (const [sq, eq] of [[sa, ea], [sb, eb]]) {
+function calcularParesParaAJuncao(id) {
+  if (!analise || !analise.pista) return [];
+  const j = blocoPorId(id); if (!j) return [];
+  const ocupE = new Set((analise.ligacoes || []).map((l) => `${l[1]}:${l[3]}`)), ocupS = new Set((analise.ligacoes || []).map((l) => `${l[0]}:${l[2]}`));
+  const depois = new Set([id, ...seguintes([id])]);
+  const info = infoDe(id), entradas = ((info && info.entradas) || []).map((k, i) => ({ ...k, i })).filter((k) => !ocupE.has(`${id}:${k.i}`));
+  if (!entradas.length) return [];
+  const saidas = [];
+  for (const q of analise.pista.blocos) {   // (as conexões já montadas pela pista)
+    if (depois.has(q.id)) continue;
+    (q.saidas || []).forEach((k, i) => { if (!ocupS.has(`${q.id}:${i}`)) saidas.push({ ...k, bloco: q.id, i }); });
+  }
+  const t = entradas[0].t, ux = Math.cos(t), uy = Math.sin(t);
+  const atras = saidas.filter((sq) => entradas.some((e) => (e.p[0] - sq.p[0]) * ux + (e.p[1] - sq.p[1]) * uy > 40 && Math.hypot(e.p[0] - sq.p[0], e.p[1] - sq.p[1]) < 3000));
+  // as mais perto da Junção (do meio das entradas livres)
+  const m = [entradas.reduce((a, e) => a + e.p[0], 0) / entradas.length, entradas.reduce((a, e) => a + e.p[1], 0) / entradas.length];
+  const escolhidas = atras.sort((a, b) => Math.hypot(a.p[0] - m[0], a.p[1] - m[1]) - Math.hypot(b.p[0] - m[0], b.p[1] - m[1])).slice(0, entradas.length);
+  const lado = (p) => -(p[0] - m[0]) * uy + (p[1] - m[1]) * ux;
+  const es = [...entradas].sort((a, b) => lado(a.p) - lado(b.p)).slice(0, escolhidas.length), ss = [...escolhidas].sort((a, b) => lado(a.p) - lado(b.p));
+  if (es.length === 1 && ss.length === 1) return [[ss[0], es[0]]];
+  // (uma entrada e várias saídas: a saída mais perto daquela entrada)
+  return ss.map((sq, k) => [sq, es[k]]);
+}
+function juntarNaJuncao(id) {
+  if (!podeMexer()) return;
+  const pares = paresParaAJuncao(id);
+  if (!pares.length) return;
+  if (!cabemMais(pares.length)) { avisarLimite(); return; }
+  const novos = [];
+  for (const [sq, eq] of pares) {
     const l = blocoNovo("ligacao", novoId(), 0, 0, 0);
     encaixar(l, "entrada", 0, sq);
     if (!apontarLigacao(l, eq.p, eq.t)) apontarLigacao(l, eq.p, null);
-    novos.push(l);
+    novos.push(l); rascunho.blocos.push(l);
   }
-  rascunho.blocos.push(...novos);
   marcados = new Set(novos.map((b) => b.id));
   ancoraDasOpcoes = null;
   reanalisar();
   mostrarPainel();
-  recado("Caminhos juntados: arraste a ponta verde de uma Ligação para ajustar.", "ok");
+  recado(novos.length === 1 ? "Ponta ligada na Junção." : "Caminhos ligados na Junção: arraste a ponta verde de uma Ligação para ajustar.", "ok");
 }
 function botoesDosVarios() {
   const cs = [...marcados].map(infoDe).filter(Boolean).map((i) => i.caixa);
@@ -1193,8 +1339,6 @@ function botoesDosVarios() {
   const lista = [{ acao: "girar-esq", desenho: "girar-esq", graus: -90, nome: "Girar −90°" }, { acao: "girar-dir", desenho: "girar-dir", graus: 90, nome: "Girar +90°" },
                  { acao: "espelhar", desenho: "espelhar", nome: "Espelhar tudo" },
                  { acao: "copiar", desenho: "copiar", nome: "Copiar" }, { acao: "duplicar", desenho: "duplicar", nome: "Duplicar" }, { acao: "apagar", desenho: "apagar", nome: "Apagar" }];
-  // (com duas pontas soltas na escolha: Juntar caminhos; senão, desabilitado no lugar — botões não somem)
-  lista.splice(3, 0, { acao: "juntar", desenho: "juntar", nome: saidasLivresDaEscolha().length === 2 ? "Juntar caminhos" : "Juntar caminhos (escolha as peças com as 2 pontas soltas)", desabilitado: saidasLivresDaEscolha().length !== 2 });
   const L = LADO_DO_BOTAO, VAO = 8, W = tela.getBoundingClientRect().width, largura = lista.length * L + (lista.length - 1) * VAO;
   let x = Math.max(10, Math.min(W - 10 - largura, cx - largura / 2));
   const y = cy + 14;
@@ -1210,12 +1354,13 @@ function botoesDoBloco() {
   if (!def || !info) return [];
   // (MAIS FIXOS, 01/12, pedido do usuário: com uma barra aberta, ficam onde
   // estavam quando ela abriu — como a coluna de opções —, não na beirada atual)
-  const c = ancoraDasOpcoes && ancoraDasOpcoes.id === id ? ancoraDasOpcoes.caixa : info.caixa;
+  const c = (ancoraDe(id) || { caixa: info.caixa }).caixa;
   const p = parametrosDoBloco(b.tipo, b.params), [cx, cy] = paraTela((c.x1 + c.x2) / 2, c.y2);
   const opcoes = (def.botoes || []).map((k) => ({ ...k, ligada: k.ligado(p), p, id }));
   const acoes = ACOES_DO_BLOCO.filter((a) => !(def.semGiro && a.acao.startsWith("girar"))).map((a) => ({ ...a, ligada: true, p, id }));
-  // (peça com 2 saídas — a Divisão —: Juntar caminhos também na peça sozinha)
-  if (conexoesDoBloco(b).saidas.length >= 2) { const pode = saidasLivresDaEscolha().length === 2; acoes.push({ acao: "juntar", desenho: "juntar", nome: pode ? "Juntar caminhos" : "Juntar caminhos (as 2 saídas têm de estar soltas)", desabilitado: !pode, ligada: pode, p, id }); }
+  // (na JUNÇÃO — pergunta do usuário, 01/12: "não deveria ser justamente na
+  // Junção?" —: liga as entradas livres dela às pontas soltas mais perto)
+  if ((info.entradas || []).length >= 2) { const n = paresParaAJuncao(id).length, pode = n > 0; acoes.push({ acao: "juntar-juncao", desenho: "juntar", nome: pode ? "Juntar caminhos: ligar as pontas soltas nesta Junção" : "Juntar caminhos (sem entrada livre ou sem ponta solta para ligar)", desabilitado: !pode, ligada: pode, p, id }); }
   // 1ª fileira: os botões padrão (girar, duplicar, apagar); 2ª: as opções do
   // bloco, embaixo (pedido do usuário, 30/11: a Curva tinha botões demais numa
   // fileira só); sempre dentro da tela
@@ -1320,14 +1465,13 @@ function apertarBotaoDoBloco(k) {
   if (k.varios) {
     if (k.graus) girarSelecao(k.graus);
     else if (k.acao === "espelhar") espelharSelecao();
-    else if (k.acao === "juntar") { if (!k.desabilitado) juntarCaminhos(); return; }
     else if (k.acao === "copiar") copiar();
     else if (k.acao === "duplicar") duplicar();
     else if (k.acao === "apagar") apagar();
     mostrarPainel();
     return;
   }
-  if (k.acao === "juntar") { if (!k.desabilitado) juntarCaminhos(); return; }
+  if (k.acao === "juntar-juncao") { if (!k.desabilitado) juntarNaJuncao(k.id); return; }
   if (k.acao === "girar-esq" || k.acao === "girar-dir") girarSelecao(k.acao === "girar-esq" ? -PASSO_DO_GIRO : PASSO_DO_GIRO);
   else if (k.acao === "duplicar") duplicar();
   else if (k.acao === "apagar") apagar([k.id]);
@@ -1593,6 +1737,9 @@ tela.addEventListener("pointerdown", (e) => {
   const [wx, wy] = paraMundo(sx, sy);
   tela.setPointerCapture(e.pointerId);
   if (e.button !== 0 || espacoApertado) { arraste = { tipo: "camera", sx: e.clientX, sy: e.clientY, cx: cam.x, cy: cam.y }; tela.classList.add("arrastando"); return; }
+  if (podeMexer() && lixeiraEm(sx, sy) >= 0) { tirarCheckpoint(lixeiraEm(sx, sy)); return; }
+  if (podeMexer() && bandeiraEm(sx, sy) < 0) bandeiraEscolhida = -1;   // (clicou fora dela: a lixeira some)
+  if (podeMexer() && bandeiraEm(sx, sy) >= 0) { const qual = bandeiraEm(sx, sy); if (tela.hasPointerCapture(e.pointerId)) tela.releasePointerCapture(e.pointerId); comecarArrasteDaBandeira(e, qual); return; }
   const junta = podeMexer() ? juntaEm(sx, sy) : null;
   if (junta) { soltarJunta(junta); mostrarPainel(); return; }
   const botaoDoBloco = podeMexer() ? botaoDoBlocoEm(sx, sy) : null;
@@ -1991,9 +2138,7 @@ function mostrarPainel() {
     painel.append(elemento("h2", "", `${marcados.size} blocos escolhidos`));
     const acoes = elemento("div", "ed-acoes"), linha = elemento("div", "ed-linha-botoes");
     linha.append(botao("−90°", "rotate-2", "", () => girarSelecao(-90)), botao("+90°", "rotate-clockwise-2", "", () => girarSelecao(90)));
-    const juntar = botao("Juntar caminhos", "git-merge", "", () => { juntarCaminhos(); });
-    juntar.disabled = saidasLivresDaEscolha().length !== 2;   // (botões não somem)
-    acoes.append(linha, juntar, botao("Copiar (Ctrl+C)", "copy", "", () => copiar()), botao("Duplicar (Ctrl+D)", "copy", "", duplicar), botao("Apagar (Delete)", "trash", "perigo", () => apagar()));
+    acoes.append(linha, botao("Copiar (Ctrl+C)", "copy", "", () => copiar()), botao("Duplicar (Ctrl+D)", "copy", "", duplicar), botao("Apagar (Delete)", "trash", "perigo", () => apagar()));
     painel.append(acoes);
   }
 }
@@ -2064,6 +2209,19 @@ const ICONE_DO_PARAMETRO = {
 };
 // ---------- OPÇÕES AO LADO DA PEÇA + NOMES NOS SÍMBOLOS (01/12, pedidos do usuário) ----------
 let ancoraDasOpcoes = null;   // (a caixa da peça quando foi escolhida: as barras em cima e os botões embaixo ficam parados nela)
+// A âncora só vale enquanto a peça está NO MESMO LUGAR e no MESMO GIRO (01/12, o
+// usuário: "quando arrasto uma peça para o mapa, os botões ficam lá embaixo" e
+// "às vezes não aparecem os controles" — a âncora velha ficava onde a peça
+// estava antes de ser solta da biblioteca, colada, solta da junta...). Mudar o
+// TAMANHO pela barra não mexe no lugar (a entrada fica) e mantém a âncora.
+function ancoraDe(id) {
+  const b = blocoPorId(id), info = infoDe(id);
+  if (!b || !info) return null;
+  const a = ancoraDasOpcoes;
+  if (a && a.id === id && a.x === b.x && a.y === b.y && a.giro === (b.params.giro || 0) && a.espelhado === !!b.espelhado) return a;
+  ancoraDasOpcoes = { id, x: b.x, y: b.y, giro: b.params.giro || 0, espelhado: !!b.espelhado, caixa: { ...info.caixa } };
+  return ancoraDasOpcoes;
+}
 let opcaoAberta = null;   // {bloco, param}: a barra aberta continua aberta enquanto o mesmo bloco está escolhido
 function prepararEstiloDasOpcoes() {
   if ($("ed-estilo-opcoes")) return;
@@ -2121,8 +2279,7 @@ function posicionarOpcoesAoLado() {
   // botões EMBAIXO, os dois na caixa que a peça tinha quando foi escolhida —
   // mudar o tamanho pela barra não os empurra; seguem só a câmera. Mover,
   // girar, espelhar ou mudar pelas alças põe no lugar novo (ancoraDasOpcoes = null).
-  if (!ancoraDasOpcoes || ancoraDasOpcoes.id !== id) ancoraDasOpcoes = { id, caixa: { ...info.caixa } };
-  const caixa = $("ed-construcao").getBoundingClientRect(), r = tela.getBoundingClientRect(), c = ancoraDasOpcoes.caixa;
+  const caixa = $("ed-construcao").getBoundingClientRect(), r = tela.getBoundingClientRect(), c = ancoraDe(id).caixa;
   const [ax, ay] = paraTela(c.x1, c.y1), [bx] = paraTela(c.x2, c.y2), a = areaLivre();
   const w = col.offsetWidth || 40, h = 34;
   // (MAIS PERTO, 01/12, pedido do usuário: "muito longe"): logo acima da caixa
@@ -2325,7 +2482,7 @@ function animacaoNaTela(p) {
 }
 function precisaDesenhar(agora) {
   const a = arraste ? `${arraste.tipo}|${arraste.fim || ""}` : "";
-  const chave = `${cam.x}|${cam.y}|${cam.zoom}|${tela.width}|${tela.height}|${[...marcados].join(",")}|${pairando}|${a}|${mouseNaTela}|${rascunho.tema}|${$("ed-setas").checked}|${travada}`;
+  const chave = `${cam.x}|${cam.y}|${cam.zoom}|${tela.width}|${tela.height}|${[...marcados].join(",")}|${pairando}|${a}|${mouseNaTela}|${rascunho.tema}|${$("ed-setas").checked}|${travada}|${JSON.stringify(rascunho.checkpoints || null)}|${bandeiraEscolhida}|${arrasteDaBandeira ? arrasteDaBandeira.sx + "," + arrasteDaBandeira.sy : ""}`;
   const mudou = chave !== ultimoDesenho.chave || analise !== ultimoDesenho.analise || agora - ultimoDesenho.quando > 250 || animacaoNaTela(analise && analise.pista);
   if (mudou) ultimoDesenho = { chave, quando: agora, analise };
   return mudou;
@@ -2535,6 +2692,7 @@ function quadro(agora = performance.now()) {
     }
   }
   desenharBotoesDoBloco();
+  desenharCheckpoint();
   // o retângulo da seleção
   if (arraste && arraste.tipo === "retangulo") {
     const [ax, ay] = arraste.inicio, [bx, by] = arraste.fim;
