@@ -15,10 +15,13 @@
 //
 // Coordenadas em px, y para baixo. A tartaruga começa virada para a direita.
 
-import { ESPESSURA, GARGALO, RAIO } from "./fisica.js";
+import { ESPESSURA, GARGALO, RAIO, gradeDaLargada } from "./fisica.js";
 
 const rad = (g) => (g * Math.PI) / 180;
-const RAIO_DO_CANTO = 60;
+// (02/12, pedido do usuário — "bem mais arredondadas", a versão C da prévia: 60 → 120)
+const RAIO_DO_CANTO = 120;
+const TRANSICAO = { fator: 4, minimo: 300, maximo: 2000 };   // (o S entre larguras diferentes; ver transicao)
+const CANTO_DA_LARGADA = 90;   // (os cantos da caixa da largada: [..., 90] em Tartaruga.largada)
 const RETA_COLADA = 220;   // DIVISÃO colada: o comprimento das duas saídas depois do nariz   // o filete padrão de um canto de parede (px)
 
 // ---------- Filete: troca cada canto por um arco ----------
@@ -80,6 +83,12 @@ const linhas = (pts, fechado = false) => {
 export const PINOS_DO_FUNIL = { circulo: 0.5, raio: 12 };
 // A boca da saída do Funil: o retângulo encostado na parede de trás (fundo em px, de trás para a frente)
 export const BOCA_DO_FUNIL = { fundo: 50, empurrao: 4 };
+// O PORTAL (02/12): px de reta antes do portão azul e de fundo atrás dele; o
+// AZUL é um meio-círculo da largura do corredor no chão; o ROSA, um círculo da
+// largura dele com o de baixo `altura` px acima do chão (a bolinha sai do meio e
+// cai: `quedaPassos` passos para cair `altura`, mais se for mais alto); `tunel`
+// = meia profundidade do túnel (o desenho)
+export const PORTAL = { antes: 70, fundo: 50, altura: 60, tunel: 16, quedaPassos: 24 };
 export class Tartaruga {
   constructor(largura) {
     this.p = [0, 0];
@@ -96,6 +105,8 @@ export class Tartaruga {
     this.arco = null;               // FINAL: ARCO: as duas colunas (desenho)
     this.bumpers = [];              // BUMPER: {centro, raio, forca} (física em fisica.js)
     this.caixas = [];               // CAIXA: {centro, lado, area, pedacos, tempo, angulo} (física em fisica.js)
+    this.portal = null;             // PORTAL AZUL: {linha, centro, dir, W} (física em fisica.js)
+    this.saidasDePortal = [];       // PORTAL ROSA: {centro, dir, W} (física em fisica.js)
   }
   get u() { return [Math.cos(this.t), Math.sin(this.t)]; }
   get n() { return [-Math.sin(this.t), Math.cos(this.t)]; }  // o lado direito (na tela)
@@ -115,15 +126,21 @@ export class Tartaruga {
   // diferença e continua pelas retas e curvas do bloco. Se o bloco acabar
   // antes, ele sai com a largura em que parou e o seguinte continua dali.
   // Chamar antes de comecarBordas(). (A saída do bloco não sai do lugar.)
-  transicao(W0) {
+  // MAIS SUAVE (02/12, pedido do usuário, versões A + B da prévia): o S dura 4×
+  // a diferença (de 300 até 2000 px; era 2×, de 160 a 1000) e a largura segue
+  // uma curva MACIA (começa e chega sem dobra: ver larguraNaTransicao). "caber":
+  // o comprimento do próprio bloco — o S termina sempre dentro dele (antes,
+  // quando não cabia, o bloco seguinte começava já na largura final e ficava
+  // um degrau ou até uma abertura na parede, como na boca da Roleta).
+  transicao(W0, caber = Infinity) {
     if (!(W0 > 0) || Math.abs(W0 - this.W) < 1) return;
-    this.alvo = { W0, W: this.W, L: Math.min(1000, Math.max(160, Math.abs(this.W - W0) * 2)), feito: 0 };
+    this.alvo = { W0, W: this.W, L: Math.max(40, Math.min(caber, TRANSICAO.maximo, Math.max(TRANSICAO.minimo, Math.abs(this.W - W0) * TRANSICAO.fator))), feito: 0 };
     this.W = W0;
   }
   // a largura depois de andar mais "s" px na transição
   larguraNaTransicao(s) {
     const a = this.alvo, u = Math.min(1, (a.feito + s) / a.L);
-    return a.W0 + (a.W - a.W0) * (1 - Math.cos(Math.PI * u)) / 2;
+    return a.W0 + (a.W - a.W0) * u * u * u * (10 - 15 * u + 6 * u * u);   // (curva macia; era (1 - cos(πu)) / 2)
   }
   andouNaTransicao(s) {
     const a = this.alvo;
@@ -180,8 +197,9 @@ export class Tartaruga {
   //  - "espalhador": sai do mesmo tamanho, mas por um campo de pinos que
   //    afina devagar: os pinos embaralham e espalham as bolinhas (ideia do
   //    usuário, como nos inícios do Marbles on Stream).
-  largada(caixa, profundidade, tipo = "funil") {
-    if (tipo === "larga" || tipo === "espalhador") return this.largadaLarga(caixa, profundidade, tipo);
+  // (canto: o raio dos cantos arredondados da caixa, para a folga da grade — ver gradeDaLargada)
+  largada(caixa, profundidade, tipo = "funil", afunilado = 1500) {
+    if (tipo === "larga" || tipo === "espalhador" || tipo === "reto") return this.largadaLarga(caixa, profundidade, tipo, afunilado);
     const [ux, uy] = this.u, F = Math.max(140, (caixa - this.W) / 2 * 0.7);
     const em = (tras, lateral) => [this.p[0] - ux * tras + this.n[0] * lateral, this.p[1] - uy * tras + this.n[1] * lateral];
     const fl = em(F, -caixa / 2), fr = em(F, caixa / 2), bl = em(F + profundidade, -caixa / 2), br = em(F + profundidade, caixa / 2);
@@ -194,12 +212,12 @@ export class Tartaruga {
     this.dir = [meioDoFundo, [...br, 90], [...fr, 90], [...bocaD, 50]];
     this.piso(filetar([bocaE, [...fl, 90], [...bl, 90], [...br, 90], [...fr, 90], bocaD], true, 0), { tipo: "fixa", dir: this.u });
     const xs = [bl[0], br[0], fl[0], fr[0]], ys = [bl[1], br[1], fl[1], fr[1]];
-    this.largadaArea = { x1: Math.min(...xs) + 30, y1: Math.min(...ys) + 30, x2: Math.max(...xs) - 30, y2: Math.max(...ys) - 30 };
+    this.largadaArea = { x1: Math.min(...xs) + 30, y1: Math.min(...ys) + 30, x2: Math.max(...xs) - 30, y2: Math.max(...ys) - 30, canto: CANTO_DA_LARGADA };
     this.porteira = [...bocaE, ...bocaD];
     this.andou(em(F + profundidade, 0)); this.andou();
     return this;
   }
-  largadaLarga(caixa, profundidade, tipo) {
+  largadaLarga(caixa, profundidade, tipo, afunilado = 1500) {   // (afunilado: o comprimento do afunilado da "larga", 02/12)
     const W0 = this.W, [ux, uy] = this.u;
     this.W = caixa;
     const em = (tras, lateral) => [this.p[0] - ux * tras + this.n[0] * lateral, this.p[1] - uy * tras + this.n[1] * lateral];
@@ -209,10 +227,11 @@ export class Tartaruga {
     this.dir = [meioDoFundo, [...br, 90], bocaD];
     this.piso(filetar([bocaE, [...bl, 90], [...br, 90], bocaD], true, 0), { tipo: "fixa", dir: this.u });
     const xs = [bl[0], br[0], bocaE[0], bocaD[0]], ys = [bl[1], br[1], bocaE[1], bocaD[1]];
-    this.largadaArea = { x1: Math.min(...xs) + 30, y1: Math.min(...ys) + 30, x2: Math.max(...xs) - 30, y2: Math.max(...ys) - 30 };
+    this.largadaArea = { x1: Math.min(...xs) + 30, y1: Math.min(...ys) + 30, x2: Math.max(...xs) - 30, y2: Math.max(...ys) - 30, canto: CANTO_DA_LARGADA };
     this.porteira = [...bocaE, ...bocaD];
     this.andou(meioDoFundo); this.andou();
-    if (tipo === "larga") return this.funil(1500, W0);
+    if (tipo === "larga") return this.funil(afunilado, W0);
+    if (tipo === "reto") return this;   // (COMEÇO RETO, 02/12: a saída continua com a largura da caixa)
     return this.salao({ largura: caixa, comprimento: 450, entrada: 0, saida: 1100, larguraFinal: W0, postes: { espaco: 95, raio: 12 }, inicioDosPinos: 110 });
   }
   // TURBO (como o da corrida original: força constante enquanto a bolinha
@@ -252,6 +271,7 @@ export class Tartaruga {
   // o giro g (graus, em relação a agora). Paredes dos dois lados, chão em fatias
   // com a força seguindo a curva (regra de direção) e o caminho no meio.
   ligacao(fx, fy, g = 0) {
+    const PASSO_DA_LIGACAO = rad(4);
     const W = this.W, t0 = this.t, u = this.u, n = this.n, p0 = [...this.p];
     const p3 = [p0[0] + u[0] * fx + n[0] * fy, p0[1] + u[1] * fx + n[1] * fy], t3 = t0 + rad(g), u3 = [Math.cos(t3), Math.sin(t3)];
     const d = Math.hypot(p3[0] - p0[0], p3[1] - p0[1]);
@@ -275,11 +295,27 @@ export class Tartaruga {
     const p1 = [p0[0] + u[0] * h, p0[1] + u[1] * h], p2 = [p3[0] - u3[0] * h, p3[1] - u3[1] * h];
     const B = (k) => { const a = 1 - k; return [a * a * a * p0[0] + 3 * a * a * k * p1[0] + 3 * a * k * k * p2[0] + k * k * k * p3[0], a * a * a * p0[1] + 3 * a * a * k * p1[1] + 3 * a * k * k * p2[1] + k * k * k * p3[1]]; };
     const D = (k) => { const a = 1 - k; const x = 3 * a * a * (p1[0] - p0[0]) + 6 * a * k * (p2[0] - p1[0]) + 3 * k * k * (p3[0] - p2[0]), y = 3 * a * a * (p1[1] - p0[1]) + 6 * a * k * (p2[1] - p1[1]) + 3 * k * k * (p3[1] - p2[1]); const l = Math.hypot(x, y) || 1; return [x / l, y / l]; };
-    const passos = Math.max(8, Math.min(160, Math.ceil((d + 2 * h) / 24)));
+    // OS PONTOS (02/12, pedido do usuário: "otimizar o bloco de Ligação"): antes um
+    // a cada 24 px (até 160 — uma Ligação longa tinha 320 paredes e 322 pontos no
+    // chão, mesmo quase reta: pesava na física, no desenho e na QUEDA DE BLOCOS).
+    // Agora, como a Curva (5°), um ponto quando a direção virou PASSO_DA_LIGACAO,
+    // a largura mudou 1,5 px (transição) ou a cada 240 px: a curva fica igual na tela
+    // (erro < 0,5 px) com bem menos pontos.
+    const fino = Math.max(16, Math.min(1500, Math.ceil((d + 2 * h) / 6))), ks = [0];
+    { let tgU = u, wU = W, distU = 0, antesQ = p0, andadoFino = 0;
+      for (let i = 1; i < fino; i++) {
+        const k = i / fino, q = B(k), tg = D(k);
+        andadoFino += Math.hypot(q[0] - antesQ[0], q[1] - antesQ[1]); antesQ = q;
+        const vira = Math.abs(Math.atan2(tgU[0] * tg[1] - tgU[1] * tg[0], tgU[0] * tg[0] + tgU[1] * tg[1]));
+        const w = this.alvo ? this.larguraNaTransicao(andadoFino) : W;
+        if (vira > PASSO_DA_LIGACAO || Math.abs(w - wU) > 1.5 || andadoFino - distU > 240) { ks.push(k); tgU = tg; wU = w; distU = andadoFino; }
+      }
+      ks.push(1); }
+    const passos = ks.length - 1;
     let antes = null, andado = 0, fatia = null;
     const fatias = [], todosE = [], todosD = [];
     for (let i = 0; i <= passos; i++) {
-      const k = i / passos, q = i === passos ? p3 : B(k), tg = i === 0 ? u : i === passos ? u3 : D(k), nk = [-tg[1], tg[0]];
+      const k = ks[i], q = i === passos ? p3 : B(k), tg = i === 0 ? u : i === passos ? u3 : D(k), nk = [-tg[1], tg[0]];
       if (antes) andado += Math.hypot(q[0] - antes.q[0], q[1] - antes.q[1]);
       const Wk = this.alvo ? this.larguraNaTransicao(andado) : W;   // (encaixada num corredor de outra largura: o "S" da transição)
       const esq = [q[0] - nk[0] * Wk / 2, q[1] - nk[1] * Wk / 2], dir = [q[0] + nk[0] * Wk / 2, q[1] + nk[1] * Wk / 2];
@@ -835,6 +871,23 @@ export class Tartaruga {
     this.fecharBordas();
     return this;
   }
+  // ---------- PORTAL AZUL (02/12, pedido do usuário) ----------
+  // Um trecho curto que termina no portão: quem cruza a linha dele (no chão)
+  // vai para o PORTAL ROSA do mesmo canal (fisica.js). Atrás do portão o fundo
+  // é fechado, como no Final (o caminho vai só até o portão).
+  portalAzul() {
+    if (this.alvo) this.reta(this.alvo.L - this.alvo.feito);
+    this.reta(PORTAL.antes);
+    this.portal = { linha: [...this.lado(this.p, -1), ...this.lado(this.p, 1)], centro: [...this.p], dir: this.u, W: this.W };
+    const fimDoCaminho = this.caminho.length;
+    this.reta(PORTAL.fundo);
+    this.caminho.length = fimDoCaminho;
+    const fimE = this.esq.pop(), fimD = this.dir.pop();
+    this.esq.push([fimE[0], fimE[1], 30], [fimD[0], fimD[1], 30], ...this.dir.reverse());
+    this.dir = [];
+    this.fecharBordas();
+    return this;
+  }
   chegada() {
     if (this.alvo) this.reta(this.alvo.L - this.alvo.feito);
     this.linhaDeChegada = [...this.lado(this.p, -1), ...this.lado(this.p, 1)];
@@ -863,6 +916,7 @@ export class Tartaruga {
       limites: { x1: caixa.x1 - 400, y1: caixa.y1 - 400, x2: caixa.x2 + 400, y2: caixa.y2 + 400 },
       caminho: this.caminho, blocos: this.blocos,
       rotores: this.rotores, canhoes: this.canhoes, funis: this.funis, bumpers: this.bumpers, caixas: this.caixas, arco: this.arco, saidasExtras: this.saidasExtras,
+      portal: this.portal, saidasDePortal: this.saidasDePortal,
     };
   }
 }
@@ -881,8 +935,12 @@ export function centroDoFunil3d(mira, W, R = 300) {
   return { S: 280 + recuo, c, RHO };
 }
 // A caixa da largada cresce com o número de bolinhas (cabe todo mundo)
+// (02/12: com a folga das paredes, cresce para trás até caber todo mundo na grade de verdade)
 export function profundidadeDaLargada(quantas, caixa) {
-  const d = 2 * RAIO + 2, porLinha = Math.floor((caixa - 66) / d);   // (a grade da largada: uma bolinha + 2 px)
-  return Math.max(300, Math.ceil(quantas / porLinha) * d + 100);
+  const d = 2 * RAIO + 2, porLinha = Math.max(1, Math.floor((caixa - 66) / d));   // (a grade da largada: uma bolinha + 2 px)
+  let P = Math.max(300, Math.ceil(quantas / porLinha) * d + 100);
+  const cabem = (P) => gradeDaLargada({ x1: 30, y1: 30, x2: caixa - 30, y2: P - 30, canto: CANTO_DA_LARGADA }).length;
+  for (let i = 0; i < 200 && cabem(P) < quantas; i++) P += d;
+  return P;
 }
 

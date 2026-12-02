@@ -52,9 +52,9 @@
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--fundo);
-               color: var(--texto); font-family: "Segoe UI", system-ui, sans-serif; }
+               color: var(--texto); font-family: "Texto no Meio", "Segoe UI", system-ui, sans-serif; }
   [hidden] { display: none !important; }
-  .ti { vertical-align: -0.14em; }
+  .ti { line-height: 1; vertical-align: -0.07em; }   /* ver LINHA DO MEIO */
   canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; cursor: grab; }
   canvas.arrastando { cursor: grabbing; }
   .cartao { background: var(--cartao); border: 1px solid var(--borda); border-radius: var(--raio-cartao); }
@@ -81,6 +81,25 @@
   #autor-pista { max-width: calc(200px * var(--k)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
                  font-size: 0.8em; font-weight: 600; color: var(--apagado); margin-left: calc(8px * var(--k)); }
   #vivas { display: inline-block; text-align: center; }
+  /* LINHA DO MEIO (02/12, pedidos do usuário: "Passe uma linha RETA no meio do bloco todo e todos os textos e
+     icones devem estar centralizados com essa linha. Faça do jeito mais simples, sem gambiarra... para todos os
+     blocos e botões" / "serve para QUALQUER bloco que contenha ícone ou texto (ou os 2 juntos)").
+     Uma regra só, sem caso especial:
+     (1) TEXTO: a Segoe UI desenha as letras abaixo do meio da própria caixa (o espaço de cima dela é maior que o
+         de baixo). "Texto no Meio" é a MESMA Segoe UI do Windows com esses espaços acertados (acima 1,00 / abaixo
+         0,33 da letra, a mesma altura total de antes): o meio das letras (entre o topo das maiúsculas e a linha
+         de base) fica no meio da caixa. Nenhuma caixa muda de tamanho.
+     (2) ÍCONE: caixa da altura do ícone (line-height 1); o desenho dos ícones é centrado nessa caixa.
+     (3) Os blocos já centralizam o que têm dentro (align-items: center); com (1) e (2) ícone, texto e bolinha
+         ficam todos na linha do meio do bloco. Ícone dentro de texto corrido: desce 0,07 (a mesma conta). */
+  @font-face { font-family: "Texto no Meio"; src: local("Segoe UI"), local("SegoeUI"); font-weight: 100 500;
+               ascent-override: 100%; descent-override: 33%; line-gap-override: 0%; }
+  @font-face { font-family: "Texto no Meio"; src: local("Segoe UI Semibold"), local("SegoeUI-Semibold"); font-weight: 600;
+               ascent-override: 100%; descent-override: 33%; line-gap-override: 0%; }
+  @font-face { font-family: "Texto no Meio"; src: local("Segoe UI Bold"), local("SegoeUI-Bold"); font-weight: 700;
+               ascent-override: 100%; descent-override: 33%; line-gap-override: 0%; }
+  @font-face { font-family: "Texto no Meio"; src: local("Segoe UI Black"), local("SegoeUI-Black"); font-weight: 800 900;
+               ascent-override: 100%; descent-override: 33%; line-gap-override: 0%; }
   /* O símbolo das vivas: uma bolinha (com brilho, como as da pista) */
   .bola-viva { width: 0.85em; height: 0.85em; border-radius: 50%; flex: none;
                background: radial-gradient(circle at 35% 32%, #ecfdf5 0 12%, var(--ok) 40%, #059669 100%);
@@ -89,7 +108,7 @@
   .avisos { display: flex; align-items: center; justify-content: center; gap: calc(8px * var(--k)); }
   .avisos > * { height: calc(40px * var(--k)); display: flex; align-items: center; justify-content: center;
                 background: var(--cartao); border: 1px solid var(--borda); font-weight: 700; }
-  /* Parede da morte: só o tempo que falta (1:00 → 0:00), em vermelho */
+  /* APOCALIPSE (a queda dos blocos; era a parede da morte): o nome e o tempo que falta (1:00 → 0:00), em vermelho */
   .relogio-parede { gap: calc(6px * var(--k)); padding: 0 calc(14px * var(--k)); border-radius: 999px; font-size: var(--t-hud);
                     color: var(--perigo); background: rgba(127, 29, 29, 0.55) !important; border-color: #b91c1c !important;
                     font-variant-numeric: tabular-nums; }
@@ -790,6 +809,13 @@
   .dica-ext { margin: 0; color: var(--apagado); font-size: 13px; line-height: 1.45; }
   #teste-externo { position: fixed; inset: 0; z-index: 60; background: var(--fundo); }
   #teste-externo[hidden] { display: none; }
+  #teste-situacao { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 2; width: max-content; max-width: calc(100vw - 32px);
+                    padding: 12px 16px; font-size: 15px; line-height: 1.45; text-align: center; white-space: pre-line; }
+  #teste-situacao.erro { color: #fecaca; border-color: rgba(248, 113, 113, 0.7); }
+  #teste-situacao[hidden] { display: none; }
+  #teste-situacao { z-index: 5; }
+  #teste-situacao p { margin: 0; }
+  #teste-situacao .botoes-da-situacao { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
   #teste-tela { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; }
   #teste-barra { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 10px; z-index: 2; font-size: 14px; }
   #teste-barra .espaco { flex: 1; }
@@ -972,6 +998,8 @@
 <!-- O TESTE da pista (física de verdade; SIMPLES ou 3D) -->
 <div id="teste-externo" hidden>
   <canvas id="teste-tela"></canvas>
+  <!-- (o que o TESTE está fazendo: carregando a física ou o erro — antes ficava tudo preto, 02/12) -->
+  <div id="teste-situacao" class="cartao" role="status" hidden></div>
   <div id="teste-barra" class="cartao">
     <span id="teste-nome"></span>
     <span class="placar-teste" aria-live="off">

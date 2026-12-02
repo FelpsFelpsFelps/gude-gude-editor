@@ -26,8 +26,8 @@
 // As pistas ficam no PROGRAMA (pistas_personalizadas.json, com modo "cima").
 
 import { BLOCOS, GIRO_PADRAO, GRUPOS, degrauDe, quantosDegraus, valorDoDegrau, TEMA_DE_CIMA, blocoNovo, conexoesDoBloco, dentroDoPoligono, emSequencia, encadear, encaixar,
-         geometriaDoBloco, montarPista, normalizarGiro, parametrosDoBloco, podeTestar, transformacao } from "./blocos.js";
-import { desenharBandeira, desenharCanhaoDeCima, desenharFunilSimples, desenharPistaPequena, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
+         TAMANHO_DO_CAMPO, contornoDaSaidaDePortal, geometriaDoBloco, montarPista, normalizarGiro, parametrosDoBloco, podeTestar, transformacao } from "./blocos.js";
+import { COR_DO_PORTAL, desenharBandeira, desenharCanhaoDeCima, desenharFunilSimples, desenharPistaPequena, desenharPortaisSimples, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
 import { TEMAS } from "./temas.js";
 import { ELEVACAO_DO_CANHAO, RAIO, direcoesDaPista } from "./fisica.js";
 import { VERSAO_DO_JOGO } from "./versao.js";
@@ -264,9 +264,13 @@ function abrirDefinicao(def) {
   salvoComo = foto();
   abrirConstrucao();
 }
+// O tema das PISTAS NOVAS (02/12, pedido do usuário: o Natal; as oficiais, as
+// salvas e as abertas por código continuam com o delas). Indisponível = Clássico.
+const TEMA_DAS_PISTAS_NOVAS = "natal";
 function novaPista() {
   // VAZIA (pedido do usuário, 28/11): o COMEÇO e o FINAL vêm da barra de baixo
-  rascunho = { id: null, nome: "", tema: TEMA_DE_CIMA, blocos: [] };   // (sem nome: pedido do usuário, 30/11)
+  const tema = TEMAS[TEMA_DAS_PISTAS_NOVAS] && !TEMAS[TEMA_DAS_PISTAS_NOVAS].indisponivel ? TEMA_DAS_PISTAS_NOVAS : TEMA_DE_CIMA;
+  rascunho = { id: null, nome: "", tema, blocos: [] };   // (sem nome: pedido do usuário, 30/11)
   salvoComo = "";
   abrirConstrucao();
 }
@@ -292,8 +296,14 @@ function abrirConstrucao() {
   mostrarTravada();
   mostrarTema();
   ajustarTela();
+  centroDoCampo = null;
   reanalisar();
   verTudo();
+  // o CENTRO do campo: o meio da pista toda (pista nova: o meio da tela) — fixo até sair
+  const c = analise && analise.pista && analise.pista.blocos.length ? analise.pista.caixa : null;
+  centroDoCampo = c ? [Math.round((c.x1 + c.x2) / 2), Math.round((c.y1 + c.y2) / 2)] : [Math.round(cam.x), Math.round(cam.y)];
+  conferirCampo(analise);
+  mostrarSituacao();
   mostrarPainel();
   desenharBiblioteca();
   requestAnimationFrame(quadro);
@@ -546,12 +556,20 @@ function abrirTemas() {
       const previa = elemento("canvas", "ed-tema-previa");
       previa.setAttribute("aria-hidden", "true");
       b.append(previa, elemento("span", "", tema.nome));
-      b.addEventListener("click", () => { if (!rascunho) return; rascunho.tema = id; reanalisar(); mostrarTema(); redesenharPrevias(); });
+      b.addEventListener("click", () => { if (!rascunho || b.disabled) return; rascunho.tema = id; reanalisar(); mostrarTema(); redesenharPrevias(); });
       caixa.append(b);
     }
   }
   caixa.hidden = false;
   mostrarTema();
+  // TEMA INDISPONÍVEL (`indisponivel: true` em temas.js — 02/12, pedido do usuário:
+  // o Natal é temporário): SAI DA LISTA ("desabilitado sai da lista" — exceção do
+  // usuário à regra dos botões que não somem), menos na pista que já usa ele;
+  // essas continuam desenhadas com ele e os códigos abrem
+  for (const b of caixa.querySelectorAll("button")) {
+    const fora = !!(TEMAS[b.dataset.tema] && TEMAS[b.dataset.tema].indisponivel) && b.dataset.tema !== rascunho.tema;
+    b.disabled = fora; b.hidden = fora;
+  }
   for (const b of caixa.querySelectorAll("button")) {
     const c = b.querySelector("canvas"), w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
     if (!w || !h || !analise || !analise.pista) continue;
@@ -616,8 +634,11 @@ function refazer() {
 
 // Confere e monta a pista de novo (depois de qualquer mudança)
 function reanalisar() {
+  arrumarPortais();
   anotarMudanca();
-  analise = montarPista(rascunho, { quantas: 1000 });
+  analise = montarPista(rascunho, { quantas: 1000, campo: TAMANHO_DO_CAMPO });   // (campo: 02/12, o limite do campo)
+  msDosEncontros = analise.pista.msDosEncontros || 0;
+  conferirCampo(analise);
   avisarChoquesNoAr(analise);
   prepararSetas();
   mostrarSituacao();
@@ -885,17 +906,149 @@ function manterEncaixes(ids, ligacoes) {
 const naGrade = (v) => Math.round(v);   // (sem grade desde 28/11: só arredonda)
 // Só um de cada: o COMEÇO; e uma chegada (o FINAL ou o FINAL: ARCO)
 const jaTem = (tipo) => { const u = BLOCOS[tipo].unico; return !!u && rascunho.blocos.some((b) => BLOCOS[b.tipo] && BLOCOS[b.tipo].unico === u); };
-const nomeDoUnico = (tipo) => (BLOCOS[tipo].unico === "final" ? "uma chegada (Final: Reta ou Final: Arco)" : `um ${BLOCOS[tipo].nome}`);
+const nomeDoUnico = (tipo) => (BLOCOS[tipo].unico === "final" ? "uma chegada (Final)" : BLOCOS[tipo].unico === "comeco" ? "um Começo" : `um ${BLOCOS[tipo].nome}`);
 
 // LIMITE DE PEÇAS (01/12, pedido do usuário): o mesmo do código de pista
 // (MAXIMO_DE_BLOCOS, 200); chegou nele = não entra mais nenhuma
 const cabemMais = (n = 1) => rascunho.blocos.length + n <= MAXIMO_DE_BLOCOS;
 const avisarLimite = () => recado(`A pista chegou no limite de ${MAXIMO_DE_BLOCOS} peças: apague alguma para pôr outra.`, "erro");
+// ---------- PORTAL (02/12, pedido do usuário) ----------
+// O Azul (a entrada, encaixa na saída de um bloco) e o Rosa (a saída, solto, no
+// ar) andam em PAR pelo canal: Azul novo = Rosa novo ao lado; Rosa sem Azul
+// some; Azul sem Rosa não existe (ganha um). Vários Azuis no mesmo Rosa = o
+// mesmo canal (arrastar um Rosa em cima de outro junta; tirar o número de um
+// Rosa separa). O número do Azul é único (o menor livre).
+const ehAzul = (b) => !!b && b.tipo === "portal", ehRosa = (b) => !!b && b.tipo === "portal_saida";
+function canalLivre(tambem = new Set()) {
+  const usados = new Set([...tambem, ...rascunho.blocos.filter((b) => ehAzul(b) || ehRosa(b)).map((b) => b.params.canal)]);
+  let c = 1; while (usados.has(c)) c++; return c;
+}
+function numeroLivre() {
+  const usados = new Set(rascunho.blocos.filter(ehAzul).map((b) => b.params.numero));
+  let n = 1; while (usados.has(n)) n++; return n;
+}
+// (Azul que acabou de entrar: número e canal só dele)
+function prepararPortalNovo(b) { if (!ehAzul(b)) return; b.params.numero = numeroLivre(); b.params.canal = canalLivre(); }
+// O portão do Azul no mundo (centro e direção), pela geometria do bloco
+function portaoDoAzul(b) {
+  const g = geometriaDoBloco(b.tipo, parametrosDoBloco(b.tipo, b.params)), T = transformacao(b);
+  return g.portal ? { centro: T.ponto(g.portal.centro), dir: T.dir(g.portal.dir) } : null;
+}
+// Um Rosa novo para o canal do Azul: 500 px à frente do portão, virado para o mesmo lado
+function rosaAoLado(a, canal) {
+  const q = portaoDoAzul(a), dir = q ? q.dir : [1, 0], c = q ? q.centro : [a.x, a.y];
+  const r = blocoNovo("portal_saida", novoId(), Math.round(c[0] + dir[0] * 500), Math.round(c[1] + dir[1] * 500), normalizarGiro(Math.round((Math.atan2(dir[1], dir[0]) * 180) / Math.PI)));
+  r.params.canal = canal;
+  return r;
+}
+function arrumarPortais() {
+  if (!rascunho) return;
+  const bl = rascunho.blocos, azuis = bl.filter(ehAzul);
+  if (!azuis.length && !bl.some(ehRosa)) return;
+  // números únicos (o 1º fica; o repetido ganha o menor livre que ninguém usa)
+  const todos = new Set(azuis.map((a) => a.params.numero)), nums = new Set();
+  for (const a of azuis) {
+    let n = Math.round(Number(a.params.numero)) || 0;
+    if (n < 1 || nums.has(n)) { n = 1; while (nums.has(n) || todos.has(n)) n++; }
+    a.params.numero = n; nums.add(n); todos.add(n);
+  }
+  // um Rosa por canal; Rosa sem Azul sai
+  const comAzul = new Set(azuis.map((a) => a.params.canal)), porCanal = new Map(), tirar = new Set();
+  for (const r of bl.filter(ehRosa)) { const c = r.params.canal; if (porCanal.has(c) || !comAzul.has(c)) tirar.add(r); else porCanal.set(c, r); }
+  if (tirar.size) rascunho.blocos = bl.filter((b) => !tirar.has(b));
+  // Azul sem Rosa: ganha um
+  for (const a of azuis) if (!porCanal.has(a.params.canal)) { const r = rosaAoLado(a, a.params.canal); rascunho.blocos.push(r); porCanal.set(a.params.canal, r); }
+  if (tirar.size) { const existe = new Set(rascunho.blocos.map((b) => b.id)); marcados = new Set([...marcados].filter((id) => existe.has(id))); }
+}
+// Juntar: os Azuis do Rosa `de` passam para o Rosa `para` (e `de` some)
+function juntarRosas(de, para) {
+  const a = blocoPorId(de), b = blocoPorId(para);
+  if (!ehRosa(a) || !ehRosa(b) || a === b) return false;
+  for (const x of rascunho.blocos) if (ehAzul(x) && x.params.canal === a.params.canal) x.params.canal = b.params.canal;
+  rascunho.blocos = rascunho.blocos.filter((x) => x !== a);
+  marcados = new Set([b.id]);
+  return true;
+}
+// O Rosa embaixo do ponto (menos os de `menos`)
+function rosaEm(wx, wy, menos = new Set()) {
+  if (!analise || !analise.pista) return null;
+  for (const s of analise.pista.saidasDePortal || []) if (!menos.has(s.bloco) && dentroDoPoligono(wx, wy, contornoDaSaidaDePortal(s, s.W))) return s.bloco;
+  return null;
+}
+// OS NÚMEROS (só no editor, na tela): o do Azul no meio do bloco; o Rosa tem um
+// por Azul dele, lado a lado, de 2 em 2 na linha. Clicar leva a câmera ao par.
+const CHIP = 22;
+function numerosNaTela() {
+  const lista = [];
+  if (!analise || !analise.pista) return lista;
+  const p = analise.pista, info = new Map(p.blocos.map((b) => [b.id, b]));
+  for (const a of p.portais || []) {
+    const r = info.get(a.bloco); if (!r) continue;
+    const [sx, sy] = paraTela((r.caixa.x1 + r.caixa.x2) / 2, (r.caixa.y1 + r.caixa.y2) / 2);
+    const s = a.saida >= 0 ? p.saidasDePortal[a.saida] : null;
+    lista.push({ x: sx - CHIP / 2, y: sy - CHIP / 2, L: CHIP, numero: a.numero, azul: a.bloco, rosa: s ? s.bloco : null, noRosa: false });
+  }
+  for (const s of p.saidasDePortal || []) {
+    const [sx, sy] = paraTela(...s.centro), n = s.azuis.length, lin = Math.ceil(n / 2), passo = CHIP + 4;
+    s.azuis.forEach((num, i) => {
+      const a = p.portais.find((q) => q.numero === num && q.canal === s.canal);
+      const c = i % 2, l = Math.floor(i / 2), naLinha = l === lin - 1 && n % 2 ? 1 : Math.min(2, n);
+      lista.push({ x: sx - (naLinha * passo - 4) / 2 + c * passo, y: sy - (lin * passo - 4) / 2 + l * passo, L: CHIP, numero: num, azul: a ? a.bloco : null, rosa: s.bloco, noRosa: true });
+    });
+  }
+  return lista;
+}
+const numeroEm = (sx, sy) => { const l = numerosNaTela(); for (let i = l.length - 1; i >= 0; i--) { const k = l[i]; if (sx >= k.x && sx <= k.x + k.L && sy >= k.y && sy <= k.y + k.L) return k; } return null; };
+function desenharNumerosDosPortais() {
+  const lista = numerosNaTela();
+  if (!lista.length) return;
+  ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.font = "700 12px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  const solto = arraste && arraste.tipo === "numero" && arraste.moveu ? arraste.chip : null;
+  for (const k of lista) {
+    let { x, y } = k;
+    if (solto && k.noRosa && k.rosa === solto.rosa && k.numero === solto.numero) { x = arraste.sx - k.L / 2; y = arraste.sy - k.L / 2; }
+    ctx.fillStyle = k.noRosa ? COR_DO_PORTAL.rosa : COR_DO_PORTAL.azul; ctx.strokeStyle = "rgba(255, 255, 255, 0.9)"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(x, y, k.L, k.L, 6); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#ffffff"; ctx.fillText(String(k.numero), x + k.L / 2, y + k.L / 2 + 0.5);
+  }
+  ctx.restore();
+}
+// Soltar um número tirado do Rosa: em cima de outro Rosa = vai para ele; LONGE
+// do Rosa (fora dele e a mais de LONGE_DO_ROSA px na tela da borda) = um Rosa
+// novo ali só para esse Azul (se o Rosa só tinha ele, o Rosa anda); perto =
+// nada (volta para o lugar)
+const LONGE_DO_ROSA = 40;
+function soltarNumeroDoPortal(chip, wx, wy, sx, sy) {
+  const a = blocoPorId(chip.azul), r = blocoPorId(chip.rosa);
+  if (!a || !r) return;
+  const alvo = rosaEm(wx, wy, new Set([r.id]));
+  const s = analise.pista.saidasDePortal.find((q) => q.bloco === r.id);
+  if (alvo === null && s) {
+    const [cx, cy] = paraTela(...s.centro);
+    if (Math.hypot(sx - cx, sy - cy) < (s.W / 2 + 10) * cam.zoom + LONGE_DO_ROSA) { recado("Para separar, solte o número longe do portal.", "aviso"); return; }
+  }
+  if (alvo !== null) { a.params.canal = blocoPorId(alvo).params.canal; marcados = new Set([alvo]); recado(`Portal ${chip.numero} agora sai neste rosa (Ctrl+Z desfaz).`, "ok"); }
+  else if (rascunho.blocos.filter((x) => ehAzul(x) && x.params.canal === r.params.canal).length <= 1) { r.x = Math.round(wx); r.y = Math.round(wy); marcados = new Set([r.id]); }
+  else {
+    if (!cabemMais()) { avisarLimite(); return; }
+    const n = blocoNovo("portal_saida", novoId(), Math.round(wx), Math.round(wy), r.params.giro || 0);
+    n.params = { ...r.params, canal: canalLivre() };
+    a.params.canal = n.params.canal;
+    rascunho.blocos.push(n);
+    marcados = new Set([n.id]);
+    recado(`Portal ${chip.numero} separado: um rosa só dele (Ctrl+Z desfaz).`, "ok");
+  }
+  reanalisar();
+  mostrarPainel();
+}
+
 function adicionar(tipo, x, y, giro = GIRO_PADRAO) {
   if (!podeMexer()) return null;
-  if (!cabemMais()) { avisarLimite(); return null; }
+  if (!cabemMais(tipo === "portal" ? 2 : 1)) { avisarLimite(); return null; }
   if (jaTem(tipo)) { recado(`A pista só pode ter ${nomeDoUnico(tipo)}.`, "aviso"); return null; }
   const novo = blocoNovo(tipo, novoId(), x, y, giro);
+  prepararPortalNovo(novo);
   rascunho.blocos.push(novo);
   return novo;
 }
@@ -954,6 +1107,8 @@ function direcaoDaPistaEm(x, y) {
 }
 function apagar(ids = [...marcados]) {
   if (!podeMexer() || !ids.length) return;
+  // (apagar o Rosa apaga os Azuis dele: Azul sem Rosa não existe)
+  for (const id of [...ids]) { const r = blocoPorId(id); if (ehRosa(r)) for (const x of rascunho.blocos) if (ehAzul(x) && x.params.canal === r.params.canal && !ids.includes(x.id)) ids.push(x.id); }
   rascunho.blocos = rascunho.blocos.filter((b) => !ids.includes(b.id));
   marcados.clear();
   reanalisar();
@@ -1037,11 +1192,13 @@ function colar(deslocar = null) {
   dx = naGrade(dx); dy = naGrade(dy);
   const novos = [];
   let cheio = false;
+  const canais = new Map(), tomados = new Set();   // (PORTAL: os colados ganham canais novos, mantendo quem ia junto)
   for (const b of copiados) {
     const def = BLOCOS[b.tipo];
     if (def.unico && rascunho.blocos.some((x) => BLOCOS[x.tipo] && BLOCOS[x.tipo].unico === def.unico)) continue;
     if (!cabemMais()) { cheio = true; break; }
     const n = { ...JSON.parse(JSON.stringify(b)), id: novoId(), x: b.x + dx, y: b.y + dy };
+    if (ehAzul(n) || ehRosa(n)) { if (!canais.has(n.params.canal)) { const c = canalLivre(tomados); tomados.add(c); canais.set(n.params.canal, c); } n.params.canal = canais.get(n.params.canal); }
     rascunho.blocos.push(n);
     novos.push(n);
   }
@@ -1260,7 +1417,7 @@ function retanguloToca(b, x1, y1, x2, y2) {
 }
 // O que cada quadradinho muda em cada peça: comp (frente/trás), larg (cima/baixo),
 // tudo (peças redondas: qualquer um); cantos = comp + larg. As outras peças não têm.
-const CANTOS = { comeco: { larg: "largura" }, reta: { comp: "comprimento" }, curva: { tudo: ["raio"] }, funil: { comp: "comprimento" },
+const CANTOS = { comeco: { comp: "comprimento" }, comeco_reto: { comp: "comprimento" }, reta: { comp: "comprimento", larg: "corredor" }, curva: { tudo: ["raio"] }, funil: { comp: "comprimento" },
                  salao: { comp: "comprimento", larg: "largura" }, bifurcacao: { comp: "comprimento" }, roleta: { tudo: ["raio"] }, canhao: { comp: "distancia" },
                  turbo_solto: { comp: "comprimento", larg: "largura" }, bumper: { tudo: ["raio"] }, caixa: { tudo: ["lado"] } };
 // BOTÕES EMBAIXO DO BLOCO (regra do usuário, 28/11; começou na curva): as
@@ -1744,6 +1901,17 @@ tela.addEventListener("pointerdown", (e) => {
   if (junta) { soltarJunta(junta); mostrarPainel(); return; }
   const botaoDoBloco = podeMexer() ? botaoDoBlocoEm(sx, sy) : null;
   if (botaoDoBloco) { apertarBotaoDoBloco(botaoDoBloco); return; }
+  // O NÚMERO DO PORTAL (02/12, pedido do usuário): só CLIQUE = a câmera vai ao
+  // par; clique + arrasto = mexe a PEÇA (o Azul ou o Rosa), como clicar nela. Só
+  // com o Rosa JÁ ESCOLHIDO (e com mais de um número) o arrasto tira o número
+  // dele — e só separa se for solto LONGE do Rosa (ver soltarNumeroDoPortal)
+  const chip = numeroEm(sx, sy);
+  if (chip) {
+    const s = chip.noRosa && analise.pista.saidasDePortal.find((q) => q.bloco === chip.rosa);
+    const separar = !!s && s.azuis.length > 1 && marcados.size === 1 && marcados.has(chip.rosa);
+    arraste = { tipo: "numero", chip, sx, sy, inicio: [sx, sy], mundo: [wx, wy], shift: e.shiftKey, separar, moveu: false };
+    return;
+  }
   const alca = podeMexer() ? alcaEm(sx, sy) : null;
   if (alca) {
     arraste = { tipo: "alca", alca, encaixes: mapaDeEncaixes(), ids: [...marcados], fotos: new Map([...marcados].map((id) => [id, JSON.stringify(blocoPorId(id))])),
@@ -1758,13 +1926,7 @@ tela.addEventListener("pointerdown", (e) => {
   const id = blocoEm(wx, wy);
   if (id !== null) {
     if (e.ctrlKey || e.metaKey) { if (marcados.has(id)) marcados.delete(id); else marcados.add(id); mostrarPainel(); return; }
-    if (!marcados.has(id)) marcados = new Set([id]);
-    mostrarPainel();
-    if (!podeMexer()) return;
-    // Arrastar leva junto os blocos encaixados DEPOIS (Shift: só os escolhidos)
-    // (VÁRIOS escolhidos: anda só a escolha, soltando do resto — pedido do usuário)
-    const ids = [...marcados], todos = e.shiftKey || ids.length > 1 ? ids : [...new Set([...ids, ...seguintes(ids), ...ilhaDe(ids)])];
-    arraste = { tipo: "mover", principal: id, ids: todos, inicio: [wx, wy], origens: new Map(todos.map((i) => { const b = blocoPorId(i); return [i, { x: b.x, y: b.y, giro: b.params.giro || 0 }]; })), moveu: false };
+    comecarAMover(id, wx, wy, e.shiftKey);
     return;
   }
   // No vazio (01/12, pedido do usuário): com o MOUSE, arrastar faz a SELEÇÃO EM
@@ -1778,18 +1940,44 @@ tela.addEventListener("pointerdown", (e) => {
   arraste = { tipo: "camera", sx: e.clientX, sy: e.clientY, cx: cam.x, cy: cam.y, desmarcar: true };
   tela.classList.add("arrastando");
 });
+// Clicou numa peça: escolhe e prepara o arrasto. Arrastar leva junto os blocos
+// encaixados DEPOIS (Shift: só os escolhidos) (VÁRIOS escolhidos: anda só a
+// escolha, soltando do resto — pedido do usuário)
+function comecarAMover(id, wx, wy, shift) {
+  if (!marcados.has(id)) marcados = new Set([id]);
+  mostrarPainel();
+  if (!podeMexer()) return;
+  const ids = [...marcados], todos = shift || ids.length > 1 ? ids : [...new Set([...ids, ...seguintes(ids), ...ilhaDe(ids)])];
+  arraste = { tipo: "mover", principal: id, ids: todos, inicio: [wx, wy], origens: new Map(todos.map((i) => { const b = blocoPorId(i); return [i, { x: b.x, y: b.y, giro: b.params.giro || 0 }]; })), moveu: false };
+}
 tela.addEventListener("pointermove", (e) => {
   if (dedos.has(e.pointerId)) dedos.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (pinca) { if (dedos.size >= 2) andarPinca(); return; }
   const r = tela.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top;
   mouseNaTela = [sx, sy];
   const [wx, wy] = paraMundo(sx, sy);
+  if (arraste) mostrarDica(null);   // (arrastando: sem a dica do mouse)
   if (!arraste) {
     pairando = blocoEm(wx, wy);
-    const kb = botaoDoBlocoEm(sx, sy), kj = kb ? null : juntaEm(sx, sy);
+    const kb = botaoDoBlocoEm(sx, sy), kj = kb ? null : juntaEm(sx, sy), kn = kb || kj ? null : numeroEm(sx, sy);
+    if (kn) { tela.style.cursor = "pointer"; mostrarDica(kn.noRosa ? `Ir ao Portal ${kn.numero}${marcados.size === 1 && marcados.has(kn.rosa) && (analise.pista.saidasDePortal.find((q) => q.bloco === kn.rosa) || { azuis: [] }).azuis.length > 1 ? " (Arraste para separar)" : ""}` : `Ir à saída do Portal ${kn.numero}`, sx, sy); return; }
     tela.style.cursor = kb || kj ? "pointer" : alcaEm(sx, sy) ? "crosshair" : pairando !== null ? "move" : "";
     mostrarDica(kb ? kb.nome || NOME_DO_BOTAO[kb.desenho] || NOME_DO_BOTAO[kb.acao] || "" : kj ? "Soltar esta junta" : null, sx, sy);
     return;
+  }
+  if (arraste.tipo === "numero") {
+    arraste.sx = sx; arraste.sy = sy;
+    if (!arraste.moveu && Math.hypot(sx - arraste.inicio[0], sy - arraste.inicio[1]) >= 6 && podeMexer()) {
+      if (arraste.separar) arraste.moveu = true;
+      else {   // (clique + arrasto: vira o arrasto da peça, a partir de onde apertou)
+        const k = arraste.chip, alvo = k.noRosa ? k.rosa : k.azul;
+        if (alvo === null || !blocoPorId(alvo)) { arraste = null; return; }
+        const [mx, my] = arraste.mundo;
+        comecarAMover(alvo, mx, my, arraste.shift);
+      }
+    }
+    if (arraste && arraste.tipo === "numero") { arraste.juntarCom = arraste.moveu ? rosaEm(wx, wy, new Set([arraste.chip.rosa])) : null; return; }
+    if (!arraste) return;
   }
   if (arraste.tipo === "camera") { cam.x = arraste.cx - (e.clientX - arraste.sx) / cam.zoom; cam.y = arraste.cy - (e.clientY - arraste.sy) / cam.zoom; return; }
   if (arraste.tipo === "retangulo") {
@@ -1828,6 +2016,8 @@ tela.addEventListener("pointermove", (e) => {
       }
       arraste.encaixou = true;
     } else arraste.encaixou = false;
+    // (PORTAL: um Rosa sozinho em cima de outro Rosa = juntar ao soltar; o outro acende)
+    arraste.juntarCom = arraste.ids.length === 1 && ehRosa(blocoPorId(arraste.principal)) ? rosaEm(wx, wy, new Set(arraste.ids)) : null;
     montagemPendente = true;
     return;
   }
@@ -1913,6 +2103,16 @@ tela.addEventListener("pointermove", (e) => {
 });
 tela.addEventListener("pointerup", (e) => {
   if (soltarDedo(e)) return;
+  if (arraste && arraste.tipo === "numero") {
+    const k = arraste.chip, r = tela.getBoundingClientRect(), [wx, wy] = paraMundo(e.clientX - r.left, e.clientY - r.top);
+    if (arraste.moveu) soltarNumeroDoPortal(k, wx, wy, e.clientX - r.left, e.clientY - r.top);
+    else if (k.noRosa ? k.azul !== null : k.rosa !== null) irAteOBloco(k.noRosa ? k.azul : k.rosa);   // (clique: a câmera vai até o par)
+    arraste = null;
+    return;
+  }
+  if (arraste && arraste.tipo === "mover" && arraste.moveu && arraste.juntarCom != null) {
+    if (juntarRosas(arraste.principal, arraste.juntarCom)) recado("Portais juntos: saem pelo mesmo rosa (Ctrl+Z desfaz).", "ok");
+  }
   // (o arrasto terminou: a pista completa, com o histórico)
   if (arraste && ((arraste.tipo === "mover" && arraste.moveu) || arraste.tipo === "alca")) { montagemPendente = false; reanalisar(); ancoraDasOpcoes = null; }   // (a peça mudou de lugar: a coluna e os botões vão para o lugar novo)
   // (clique no vazio, sem arrastar a câmera: desmarca)
@@ -1930,12 +2130,20 @@ tela.addEventListener("wheel", (e) => {
   zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top);
 }, { passive: false });
 tela.addEventListener("contextmenu", (e) => e.preventDefault());
+// SEM BOTÃO DIREITO no editor inteiro (01/12, pedido do usuário: "não dar para dar
+// botão direito"): o menu do navegador não abre na barra, na biblioteca nem nos
+// painéis — também no editor público. Nas CAIXAS DE TEXTO continua (colar o código).
+document.addEventListener("contextmenu", (e) => {
+  if (!aberto && !EXTERNO) return;   // (no público: a página toda, também a tela do começo)
+  if (e.target instanceof Element && e.target.closest("input, textarea, [contenteditable]")) return;
+  e.preventDefault();
+});
 
 // Arrastar da biblioteca: o bloco novo segue o mouse (com grade e ímã);
 // solto fora da área, não entra. Só clique: entra encaixado (ver adicionarComClique)
 function comecarArrasteDaBiblioteca(tipo, e) {
   if (!podeMexer()) return;
-  if (!cabemMais()) { avisarLimite(); return; }
+  if (!cabemMais(tipo === "portal" ? 2 : 1)) { avisarLimite(); return; }
   const def = BLOCOS[tipo];
   if (jaTem(tipo)) { recado(`A pista só pode ter ${nomeDoUnico(tipo)}.`, "aviso"); return; }
   const x0 = e.clientX, y0 = e.clientY;
@@ -1948,6 +2156,7 @@ function comecarArrasteDaBiblioteca(tipo, e) {
     const [wx, wy] = paraMundo(ev.clientX - r.left, ev.clientY - r.top);
     if (!novo) {
       novo = blocoNovo(tipo, novoId(), 0, 0, GIRO_PADRAO);
+      prepararPortalNovo(novo);
       rascunho.blocos.push(novo);
       marcados = new Set([novo.id]);
       mostrarContadorDePecas();
@@ -2010,7 +2219,11 @@ let grupoNoToque = false;
 function mostrarGrupoNoToque() { $("ed-grupo-toque").classList.toggle("aceso", grupoNoToque); }
 $("ed-grupo-toque").addEventListener("click", () => { grupoNoToque = !grupoNoToque; mostrarGrupoNoToque(); });
 // (durante um arraste: monta a pista sem passar pelo histórico)
-function reanalisarRapido() { analise = montarPista(rascunho, { quantas: 1000, lados: false }); avisarChoquesNoAr(analise, true); }
+// (ENCONTRO DE PISTAS, 02/12: arrastando, abre as paredes só se a última conta
+// foi leve — com dezenas de peças umas por cima das outras ela passa de 8 ms e
+// o arrasto ficaria lento; ao soltar, reanalisar() abre tudo)
+let msDosEncontros = 0;
+function reanalisarRapido() { analise = montarPista(rascunho, { quantas: 1000, lados: false, campo: TAMANHO_DO_CAMPO, encontros: msDosEncontros < 8 }); if (analise.pista.msDosEncontros) msDosEncontros = analise.pista.msDosEncontros; conferirCampo(analise); avisarChoquesNoAr(analise, true); }
 // (arrasto de bloco/alça: a pista é montada no máximo uma vez por quadro, no
 // começo do quadro; ao soltar, reanalisar() monta completa e anota no histórico)
 let montagemPendente = false;
@@ -2205,7 +2418,7 @@ const ICONE_DO_PARAMETRO = {
   "Raio": "border-radius", "Ângulo": "angle", "Pedras": "circles", "Giro": "rotate-clockwise",
   "Tamanho": "resize", "Tamanho do tambor": "resize", "Direção da saída": "arrow-bear-right", "Velocidade das pás": "propeller",
   "Distância das pás à parede": "spacing-horizontal", "Tamanho do vão": "space", "Por onde entra": "crosshair",
-  "Força": "bolt", "Força da batida": "bolt", "Área dos pedaços": "radar", "Pinos no meio": "circle-dot",
+  "Força": "bolt", "Força da batida": "bolt", "Área dos pedaços": "radar", "Pinos no meio": "circle-dot", "Velocidade na saída": "gauge",
 };
 // ---------- OPÇÕES AO LADO DA PEÇA + NOMES NOS SÍMBOLOS (01/12, pedidos do usuário) ----------
 let ancoraDasOpcoes = null;   // (a caixa da peça quando foi escolhida: as barras em cima e os botões embaixo ficam parados nela)
@@ -2306,7 +2519,10 @@ function mostrarDica(texto, sx, sy) {
   // (colado no mouse: logo acima e à direita da ponta — pedido do usuário)
   d.style.left = `${sx + r.left - caixa.left + 10}px`; d.style.top = `${sy + r.top - caixa.top - 24}px`;
 }
+// (02/12, pedido do usuário: começou a ARRASTAR — botão apertado —, a dica some; vale para tudo)
+document.addEventListener("pointerdown", () => mostrarDica(null), true);
 document.addEventListener("pointermove", (e) => {
+  if (e.buttons) { mostrarDica(null); return; }
   const alvo = e.target && e.target.closest && e.target.closest("[data-dica]");
   if (!alvo || !alvo.closest("#ed-construcao")) return;
   // (com a configuração dela aberta, o nome já está na caixinha: sem o nome no mouse)
@@ -2477,15 +2693,43 @@ function animacaoNaTela(p) {
   const ve = (cx, cy, raio) => cx + raio >= x1 && cx - raio <= x2 && cy + raio >= y1 && cy - raio <= y2;
   for (const t of p.turbos || []) if (ve(t.origem[0], t.origem[1], (t.comprimento || 0) + 60)) return true;
   for (const ro of p.rotores || []) if (ve(ro.centro[0], ro.centro[1], ro.braco + 20)) return true;
+  for (const o of [...(p.portais || []), ...(p.saidasDePortal || [])]) if (ve(o.centro[0], o.centro[1], o.W)) return true;
   for (const c of p.canhoes || []) { const L = c.velocidade * 30 * c.duracao; if (ve(c.de[0] + c.dir[0] * L / 2, c.de[1] + c.dir[1] * L / 2, L / 2 + 200)) return true; }
   return false;
 }
 function precisaDesenhar(agora) {
-  const a = arraste ? `${arraste.tipo}|${arraste.fim || ""}` : "";
+  const a = arraste ? `${arraste.tipo}|${arraste.fim || ""}|${arraste.sx || ""},${arraste.sy || ""}|${arraste.juntarCom ?? ""}` : "";
   const chave = `${cam.x}|${cam.y}|${cam.zoom}|${tela.width}|${tela.height}|${[...marcados].join(",")}|${pairando}|${a}|${mouseNaTela}|${rascunho.tema}|${$("ed-setas").checked}|${travada}|${JSON.stringify(rascunho.checkpoints || null)}|${bandeiraEscolhida}|${arrasteDaBandeira ? arrasteDaBandeira.sx + "," + arrasteDaBandeira.sy : ""}`;
   const mudou = chave !== ultimoDesenho.chave || analise !== ultimoDesenho.analise || agora - ultimoDesenho.quando > 250 || animacaoNaTela(analise && analise.pista);
   if (mudou) ultimoDesenho = { chave, quando: agora, analise };
   return mudou;
+}
+// O CAMPO (02/12, pedidos do usuário: "as delimitações visuais do limite onde
+// pode construir", "mais escuro fora" e "não quero que o limite fique dinâmico:
+// logo que entra no editor, ser o CENTRO da área que pode construir, e essa área
+// é fixa"): um quadrado FIXO de TAMANHO_DO_CAMPO × TAMANHO_DO_CAMPO com o centro
+// no meio da pista toda quando ela é aberta no editor (pista nova: o meio da
+// tela ao abrir). Fica parado enquanto edita; peça fora dele = erro (não salva
+// nem testa). Não vai no código nem no arquivo: ao abrir de novo, o centro é o
+// meio da pista outra vez (toda pista que cabe no campo cabe no quadrado dela).
+let centroDoCampo = null;
+function areaDoCampo() {
+  if (!centroDoCampo) return null;
+  const m = TAMANHO_DO_CAMPO / 2, [x, y] = centroDoCampo;
+  return { x1: x - m, y1: y - m, x2: x + m, y2: y + m };
+}
+// Confere o campo na análise do editor (no lugar do erro de "tamanho", que o
+// código também confere): alguma parte da pista fora do quadrado = erro
+function conferirCampo(an) {
+  const area = areaDoCampo();
+  if (!area || !an || !an.pista) return;
+  an.erros = an.erros.filter((e) => !e.campo);
+  // (as peças que passam da borda ficam VERMELHAS, como as sobrepostas: 02/12, pedido do usuário)
+  an.foraDoCampo = new Set(an.pista.blocos.filter((b) => b.caixa && (b.caixa.x1 < area.x1 || b.caixa.y1 < area.y1 || b.caixa.x2 > area.x2 || b.caixa.y2 > area.y2)).map((b) => b.id));
+  const c = an.pista.caixa;
+  if (an.pista.blocos.length && (an.foraDoCampo.size || c.x1 < area.x1 || c.y1 < area.y1 || c.x2 > area.x2 || c.y2 > area.y2))
+    an.erros.push({ texto: `Peça fora do campo (${TAMANHO_DO_CAMPO.toLocaleString("pt-BR")} × ${TAMANHO_DO_CAMPO.toLocaleString("pt-BR")}): traga para dentro da área clara.`, campo: true });
+  an.ok = an.erros.length === 0;
 }
 function quadro(agora = performance.now()) {
   if (!aberto || !rascunho || $("ed-construcao").hidden || $("editor").hidden) return;
@@ -2509,13 +2753,33 @@ function quadro(agora = performance.now()) {
     for (let x = Math.floor(x1 / passo) * passo; x <= x2; x += passo) { ctx.moveTo(x, y1); ctx.lineTo(x, y2); }
     for (let y = Math.floor(y1 / passo) * passo; y <= y2; y += passo) { ctx.moveTo(x1, y); ctx.lineTo(x2, y); }
     ctx.stroke();
+    const campo = areaDoCampo();
+    if (campo) {   // (fora do campo: mais escuro, com a borda tracejada)
+      const bx1 = Math.min(x1, campo.x1) - 10, by1 = Math.min(y1, campo.y1) - 10, bx2 = Math.max(x2, campo.x2) + 10, by2 = Math.max(y2, campo.y2) + 10;
+      ctx.fillStyle = "rgba(0, 0, 0, 0.4)";
+      ctx.beginPath();
+      ctx.rect(bx1, by1, bx2 - bx1, by2 - by1);
+      ctx.rect(campo.x1, campo.y1, campo.x2 - campo.x1, campo.y2 - campo.y1);
+      ctx.fill("evenodd");
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.45)"; ctx.lineWidth = 2 / cam.zoom;
+      ctx.setLineDash([12 / cam.zoom, 8 / cam.zoom]);
+      ctx.strokeRect(campo.x1, campo.y1, campo.x2 - campo.x1, campo.y2 - campo.y1);
+      ctx.setLineDash([]);
+    }
   }
   if (p) {
     const minimo = 1.5 / cam.zoom;
     ctx.lineJoin = "round"; ctx.lineCap = "round";
     ctx.fillStyle = css(paleta.chao); ctx.strokeStyle = css(paleta.chao); ctx.lineWidth = 24;
     ctx.beginPath();
-    for (const q of p.pisos) { ctx.moveTo(...q[0]); for (let i = 1; i < q.length; i++) ctx.lineTo(...q[i]); ctx.closePath(); }
+    // (todos no MESMO sentido — 02/12, ENCONTRO DE PISTAS: pisos de sentidos
+    // contrários se sobrepondo se anulavam no preenchimento e ficava um buraco)
+    for (const q of p.pisos) {
+      let a = 0;
+      for (let i = 0, j = q.length - 1; i < q.length; j = i++) a += (q[j][0] - q[i][0]) * (q[j][1] + q[i][1]);
+      const r = a < 0 ? [...q].reverse() : q;
+      ctx.moveTo(...r[0]); for (let i = 1; i < r.length; i++) ctx.lineTo(...r[i]); ctx.closePath();
+    }
     ctx.fill(); ctx.stroke();
     if (p.vistaDaLargada) { /* (a caixa da largada já é piso) */ }
     const destacar = (id, cor, linha) => {
@@ -2537,6 +2801,7 @@ function quadro(agora = performance.now()) {
     for (const id of marcados) destacar(id, "rgba(167, 139, 250, 0.22)", "rgba(196, 181, 253, 0.95)");
     // um bloco dentro do outro: os dois em VERMELHO (é erro: não salva nem testa)
     for (const id of analise.cruzados || []) destacar(id, "rgba(239, 68, 68, 0.30)", "rgba(248, 113, 113, 0.95)");
+    for (const id of analise.foraDoCampo || []) if (!(analise.cruzados && analise.cruzados.has(id))) destacar(id, "rgba(239, 68, 68, 0.30)", "rgba(248, 113, 113, 0.95)");
     if (pairando !== null && !marcados.has(pairando)) destacar(pairando, "rgba(167, 139, 250, 0.10)", null);
     // turbos (com as setas, no sentido em que empurram)
     for (const t of p.turbos) {
@@ -2561,6 +2826,7 @@ function quadro(agora = performance.now()) {
     ctx.fill();
     // BUMPER e CAIXA (com a área dos pedaços tracejada)
     desenharSoltosSimples(ctx, p, paleta, cam.zoom, true);
+    desenharPortaisSimples(ctx, p, cam.zoom, segundos, arraste && arraste.juntarCom != null ? arraste.juntarCom : null);
     // ROLETA: o rotor gira (no ritmo de verdade) para ver o movimento
     for (const ro of p.rotores || []) {
       ctx.strokeStyle = css(paleta.paredeTopo); ctx.fillStyle = css(paleta.paredeTopo); ctx.lineWidth = ro.espessura;
@@ -2692,6 +2958,7 @@ function quadro(agora = performance.now()) {
     }
   }
   desenharBotoesDoBloco();
+  desenharNumerosDosPortais();
   desenharCheckpoint();
   // o retângulo da seleção
   if (arraste && arraste.tipo === "retangulo") {

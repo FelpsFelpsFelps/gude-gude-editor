@@ -29,14 +29,14 @@
 // tabelas dele, e o leitor do 1 fica aqui para sempre. Peça nova = entra no
 // fim de TIPOS_1 (e em PARAMETROS_1), sem mexer nas que já existem.
 
-import { BLOCOS, conexoesDoBloco, conectados, emSequencia, encadear, encaixar, montarPista, normalizarGiro, parametrosDoBloco } from "./blocos.js";
+import { BLOCOS, TAMANHO_DO_CAMPO, conexoesDoBloco, conectados, emSequencia, encadear, encaixar, montarPista, normalizarGiro, parametrosDoBloco } from "./blocos.js";
 import { VERSAO_DO_JOGO } from "./versao.js";
 
 // FORMATO 2 (01/12, pinos no meio do Funil): as mesmas tabelas do 1 + a barra
 // "pinos" no fim do funil3d (PARAMETROS_2). O código só sai no formato 2 quando
 // a pista USA algo que o 1 não guarda (um Funil com pinos); senão continua no
 // formato 1, que abre em qualquer versão. A leitura aceita os dois.
-export const FORMATO = 3;   // (3: 01/12, a direção da saída do Funil)
+export const FORMATO = 6;   // (3: 01/12, a direção da saída do Funil; 4: 02/12, o Começo: Reto, o comprimento do Começo e corredor acima de 600; 5: 02/12, o código CURTO — ver FORMATO 5; 6: 02/12, o PORTAL — ver FORMATO 6)
 export const MAXIMO_DE_BLOCOS = 200;
 export const TAMANHO_DO_NOME = 40;
 export const TAMANHO_DO_AUTOR = 25;
@@ -45,8 +45,8 @@ const COORDENADA_MAXIMA = 200000;         // igual a pistas_personalizadas.py
 
 // ---------- As tabelas do FORMATO 1 (nunca mudam) ----------
 const TIPOS_1 = ["comeco", "final", "reta", "curva", "zigue", "funil", "salao", "bifurcacao", "arco", "divisao", "juncao",
-                 "roleta", "canhao", "funil3d", "turbo_solto", "bumper", "caixa", "turbo", "ligacao"];   // (ligacao: 01/12, peça nova no fim)
-const TEMAS_1 = ["classico", "vulcanico", "gelo", "floresta", "espacial", "neon", "praia"];   // (praia: 30/11)
+                 "roleta", "canhao", "funil3d", "turbo_solto", "bumper", "caixa", "turbo", "ligacao", "comeco_reto", "portal", "portal_saida"];   // (ligacao: 01/12, peça nova no fim; comeco_reto: 02/12; portal e portal_saida: 02/12, formato 6)
+const TEMAS_1 = ["classico", "vulcanico", "gelo", "floresta", "espacial", "neon", "praia", "natal"];   // (praia: 30/11; natal: 02/12 — versão antiga lê como Clássico)
 // [id, mín., máx., passo, padrão] ou [id, [opções], padrão] — cópia de
 // cima/blocos.js em 29/11 (formato 1)
 const PARAMETROS_1 = {
@@ -78,13 +78,39 @@ const PARAMETROS_2 = { ...PARAMETROS_1, funil3d: [...PARAMETROS_1.funil3d, ["pin
 // FORMATO 3 (01/12, depois da 1.9): o 2 + "saida" (a direção da saída) no fim do
 // funil3d. Só sai no 3 quando algum Funil tem a saída virada.
 const PARAMETROS_3 = { ...PARAMETROS_2, funil3d: [...PARAMETROS_2.funil3d, ["saida", -135, 135, 45, 0]] };
-const TABELAS = { 1: PARAMETROS_1, 2: PARAMETROS_2, 3: PARAMETROS_3 };
+// FORMATO 4 (02/12): o 3 + "comprimento" no fim do comeco + o bloco comeco_reto
+// (o tipo entrou no fim de TIPOS_1). Sai no 4 quando a pista tem o Começo: Reto,
+// o comprimento do Começo: Funil mudou ou algum corredor passou de 600 (o
+// limite até a 1.95: lá a largura seria cortada em 600 sem aviso; no 4, o
+// programa antigo diz "atualize").
+const PARAMETROS_4 = { ...PARAMETROS_3, comeco: [...PARAMETROS_3.comeco, ["comprimento", 300, 3000, 10, 1500]],
+                       comeco_reto: [["comprimento", 100, 3000, 10, 400]] };
+// FORMATO 5 (02/12, pedido do usuário: "comprimir ainda mais o código", com as
+// letras de sempre): os MESMOS dados do 4 (as mesmas tabelas: PARAMETROS_4 e
+// TIPOS_1), guardados mais curtos — ver escrever5/ler5. O programa gera os dois
+// (o 1–4 de sempre e o 5) e fica com o MAIS CURTO: nenhum código fica maior.
+// Novidade depois (peça ou barra nova) = formato 6 com as tabelas dele.
+// FORMATO 6 (02/12, o PORTAL): o 5 (o código curto, o mesmo jeito de guardar)
+// com as tabelas do 4 + o portal azul e a saída rosa (os tipos no fim de
+// TIPOS_1). Só sai no 6 quando a pista tem portal; senão continua no 5 ou
+// menor (o programa antigo, com um 6, diz "atualize o programa").
+const PARAMETROS_6 = { ...PARAMETROS_4, portal: [["numero", 1, 999, 1, 1], ["canal", 1, 999, 1, 1], ["corredor", 80, 600, 10, 160]],
+                       portal_saida: [["canal", 1, 999, 1, 1], ["velocidade", 20, 100, 10, 50]] };   // (padrão 50: 02/12, pedido do usuário — era 60; o formato 6 ainda não foi lançado)
+const TABELAS = { 1: PARAMETROS_1, 2: PARAMETROS_2, 3: PARAMETROS_3, 4: PARAMETROS_4, 5: PARAMETROS_4, 6: PARAMETROS_6 };
+const temPortal = (blocos) => blocos.some((b) => b.tipo === "portal" || b.tipo === "portal_saida");
+const CORREDOR_DO_FORMATO_3 = 600;
 // o menor formato que guarda a pista inteira (os blocos já com os padrões)
 function formatoDaPista(blocos) {
+  if (blocos.some((b) => b.tipo === "comeco_reto" || (b.tipo === "comeco" && (b.params.comprimento ?? 1500) !== 1500) ||
+                         (b.params.corredor ?? 0) > CORREDOR_DO_FORMATO_3)) return 4;
   if (blocos.some((b) => b.tipo === "funil3d" && (b.params.saida || 0) !== 0)) return 3;
   return blocos.some((b) => b.tipo === "funil3d" && (b.params.pinos || 0) !== 0) ? 2 : 1;
 }
 const ALFABETO = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+// (formato 5) as 63 letras do nome/autor que ocupam 6 bits (o 64º valor = "vem um byte")
+const LETRAS_5 = " abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+// (formato 5) os 3 tipos mais usados nas pistas de 02/12 (reta 340, bumper 278, curva 128 de 1.200 peças): 2 bits
+const COMUNS_5 = ["reta", "bumper", "curva"];
 const LETRAS_DA_CONFERENCIA = 3;          // 18 bits: 1 erro em ~262 mil passa
 
 export class ErroDeCodigo extends Error {}
@@ -114,6 +140,11 @@ class Escritor {
   sinal(v) { this.var(v >= 0 ? v * 2 : -v * 2 - 1); }
   texto(s) { const b = new TextEncoder().encode(s); this.num(b.length, 7); for (const x of b) this.num(x, 8); }
   real(v) { if (Number.isInteger(v)) { this.bit(0); this.sinal(v); } else { this.bit(1); this.sinal(Math.round(v * 1000)); } }
+  // (formato 5) número com sinal: 5 bits de TAMANHO + os bits dele (pequeno = curto)
+  tam(v) { const z = v >= 0 ? v * 2 : -v * 2 - 1, n = z ? Math.floor(Math.log2(z)) + 1 : 0; this.num(n, 5); for (let i = n - 1; i >= 0; i--) this.bit(Math.floor(z / 2 ** i) % 2); }
+  real5(v) { if (Number.isInteger(v)) { this.bit(0); this.tam(v); } else { this.bit(1); this.tam(Math.round(v * 1000)); } }
+  // (formato 5) texto: 6 bits por letra comum; o resto vai byte a byte (63 + 8 bits)
+  texto6(s) { const letras = [...s]; this.num(letras.length, 6); for (const c of letras) { const i = LETRAS_5.indexOf(c); if (i >= 0) this.num(i, 6); else for (const x of new TextEncoder().encode(c)) { this.num(63, 6); this.num(x, 8); } } }
   fim() { while (this.n) this.bit(0); return Uint8Array.from(this.bytes); }
 }
 class Leitor {
@@ -124,6 +155,19 @@ class Leitor {
   sinal() { const z = this.var(); return z % 2 ? -(z + 1) / 2 : z / 2; }
   texto() { const n = this.num(7), a = []; for (let k = 0; k < n; k++) a.push(this.num(8)); try { return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(a)); } catch (e) { return erro("Código com erro."); } }
   real() { return this.bit() ? this.sinal() / 1000 : this.sinal(); }
+  tam() { const n = this.num(5); let z = 0; for (let k = 0; k < n; k++) z = z * 2 + this.bit(); return z % 2 ? -(z + 1) / 2 : z / 2; }
+  real5() { return this.bit() ? this.tam() / 1000 : this.tam(); }
+  texto6() {
+    const n = this.num(6), a = [];
+    for (let k = 0; k < n; k++) {
+      const i = this.num(6);
+      if (i < 63) { a.push(...new TextEncoder().encode(LETRAS_5[i])); continue; }
+      const x = this.num(8), mais = x >= 0xf0 ? 3 : x >= 0xe0 ? 2 : x >= 0xc0 ? 1 : 0;
+      a.push(x);
+      for (let j = 0; j < mais; j++) { if (this.num(6) !== 63) erro("Código com erro."); a.push(this.num(8)); }
+    }
+    try { return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(a)); } catch (e) { return erro("Código com erro."); }
+  }
 }
 // A conferência: FNV-1a dos bytes, 18 bits
 function conferencia(bytes) {
@@ -189,12 +233,13 @@ function lerParametros(l, tipo, pular, tabela) {
 
 // ---------- Pista → código ----------
 // pista: {nome, tema, blocos}; autor: texto. Devolve o código (texto).
-export function codificar(pista, autor) {
+// opcoes.so = "antigo" (formatos 1–4) ou "curto" (formato 5): só para os testes; sem isso, o mais curto
+export function codificar(pista, autor, opcoes = {}) {
   const nome = limparTexto(pista && pista.nome, TAMANHO_DO_NOME);
   if (!nome) erro(`Nome da pista: até ${TAMANHO_DO_NOME} letras, só letras, números e pontuação simples.`);
   const quem = limparTexto(autor, TAMANHO_DO_AUTOR);
   if (!quem) erro(`Autor: até ${TAMANHO_DO_AUTOR} letras, só letras, números e pontuação simples.`);
-  let lista = (pista.blocos || []).filter((b) => BLOCOS[b.tipo] && PARAMETROS_1[b.tipo]);
+  let lista = (pista.blocos || []).filter((b) => BLOCOS[b.tipo] && TABELAS[FORMATO][b.tipo]);
   if (lista.length !== (pista.blocos || []).length) erro("A pista tem um bloco que o código ainda não conhece.");
   if (!lista.length) erro("A pista não tem blocos.");
   if (lista.length > MAXIMO_DE_BLOCOS) erro(`No máximo ${MAXIMO_DE_BLOCOS} blocos.`);
@@ -203,27 +248,54 @@ export function codificar(pista, autor) {
   // (o mesmo limite do campo que a leitura e o programa conferem)
   if (blocos.some((b) => !(Math.abs(b.x) <= COORDENADA_MAXIMA && Math.abs(b.y) <= COORDENADA_MAXIMA))) erro("A pista passou do tamanho máximo do campo.");
   const con = blocos.map((b) => conexoesDoBloco(b));
+  // o CAMPO (02/12, pedido do usuário): a pista inteira cabe em TAMANHO_DO_CAMPO × TAMANHO_DO_CAMPO
+  const montada = montarPista({ ...pista, blocos }, { quantas: 300, lados: false, campo: TAMANHO_DO_CAMPO });
+  const doCampo = montada.erros.find((x) => x.campo);
+  if (doCampo) erro(doCampo.texto);
+  // (com PORTAL só o formato 6, que é do jeito curto)
+  const antigo = opcoes.so === "curto" || temPortal(blocos) ? null : escreverAntigo(blocos, con, nome, quem, pista.tema);
+  const curto = opcoes.so === "antigo" && antigo ? null : escrever5(blocos, con, nome, quem, pista.tema, temPortal(blocos) ? 6 : 5);
+  return !curto || (antigo && antigo.length <= curto.length) ? antigo : curto;
+}
+// A ORDEM dos blocos no código: sempre que der, um bloco encaixado em algum que
+// já foi. curto (formato 5): quando nenhum encaixa, vai o mais PERTO da última
+// peça solta (as soltas guardam só a distância até a anterior)
+function ordemDosBlocos(blocos, con, curto) {
+  const lista = [], posto = new Set();
+  let ultimo = [0, 0];
+  while (lista.length < blocos.length) {
+    let achou = null;
+    for (let i = 0; i < blocos.length && !achou; i++) {
+      if (posto.has(i)) continue;
+      for (let o = 0; o < lista.length && !achou; o++) {
+        const j = lista[o].i;
+        con[i].entradas.forEach((k, meu) => con[j].saidas.forEach((s, dele) => { if (!achou && conectados(k, s)) achou = { i, o, modo: "entrada", meu, dele }; }));
+        con[i].saidas.forEach((k, meu) => con[j].entradas.forEach((s, dele) => { if (!achou && conectados(k, s)) achou = { i, o, modo: "saida", meu, dele }; }));
+      }
+    }
+    if (!achou && curto && lista.length) {
+      let m = Infinity, q = -1;
+      blocos.forEach((b, k) => { if (posto.has(k)) return; const d = Math.hypot(b.x - ultimo[0], b.y - ultimo[1]); if (d < m) { m = d; q = k; } });
+      achou = { i: q, solto: true };
+    }
+    if (!achou) achou = { i: blocos.findIndex((_, k) => !posto.has(k)), solto: true };
+    if (achou.solto && Number.isInteger(blocos[achou.i].x) && Number.isInteger(blocos[achou.i].y)) ultimo = [blocos[achou.i].x, blocos[achou.i].y];
+    lista.push(achou); posto.add(achou.i);
+  }
+  return lista;
+}
+// Formatos 1–4 (o jeito de sempre)
+function escreverAntigo(blocos, con, nome, quem, tema) {
   const formato = formatoDaPista(blocos), tabela = TABELAS[formato];
   const e = new Escritor();
   e.num(formato, 6);
   const [maior, menor] = VERSAO_DO_JOGO.split(".").map((x) => Number(x) || 0);
   e.var(maior); e.var(menor);
-  e.num(Math.max(0, TEMAS_1.indexOf(pista.tema)), 4);
+  e.num(Math.max(0, TEMAS_1.indexOf(tema)), 4);
   e.texto(nome); e.texto(quem);
   e.var(blocos.length);
-  // A ordem: sempre que der, um bloco encaixado em algum que já foi
-  const ordem = [], posto = new Set();
-  while (ordem.length < blocos.length) {
-    let achou = null;
-    for (let i = 0; i < blocos.length && !achou; i++) {
-      if (posto.has(i)) continue;
-      for (let o = 0; o < ordem.length && !achou; o++) {
-        const j = ordem[o];
-        con[i].entradas.forEach((k, meu) => con[j].saidas.forEach((s, dele) => { if (!achou && conectados(k, s)) achou = { i, o, modo: "entrada", meu, dele }; }));
-        con[i].saidas.forEach((k, meu) => con[j].entradas.forEach((s, dele) => { if (!achou && conectados(k, s)) achou = { i, o, modo: "saida", meu, dele }; }));
-      }
-    }
-    if (!achou) achou = { i: blocos.findIndex((_, k) => !posto.has(k)), solto: true };
+  const ordem = [];
+  for (const achou of ordemDosBlocos(blocos, con, false)) {
     const b = blocos[achou.i];
     e.num(TIPOS_1.indexOf(b.tipo), 5);
     let pular = null;
@@ -248,11 +320,114 @@ export function codificar(pista, autor) {
       }
     }
     escreverParametros(e, b.tipo, b.params, pular, tabela);
-    ordem.push(achou.i); posto.add(achou.i);
+    ordem.push(achou.i);
   }
   const bytes = e.fim();
   return paraTexto(bytes) + conferencia(bytes);
 }
+// ---------- FORMATO 5: o código CURTO (02/12) ----------
+// Os mesmos dados do 4, com estes atalhos (medidos com as pistas salvas: ~20%
+// menor; ver STATUS.md):
+//  - tipo: os 3 mais usados (COMUNS_5) em 2 bits; os outros 2 + 5 bits (31 = mais: + var);
+//  - bloco encaixado no ANTERIOR (entrada 1 na saída 1): 1 bit;
+//  - bloco com TODOS os números no padrão: 1 bit; IGUAL ao último do mesmo tipo: 1 bit;
+//  - nome e autor: 6 bits por letra comum (LETRAS_5);
+//  - peça solta: a distância até a solta anterior (as soltas vão na ordem da mais perto);
+//    o giro em graus inteiros em 9 bits;
+//  - número quebrado (fora da barra): tamanho + bits (tam), não grupos de 4.
+function escreverTipo5(e, tipo) {
+  const c = COMUNS_5.indexOf(tipo), t = TIPOS_1.indexOf(tipo);
+  if (c >= 0) { e.num(c, 2); return; }
+  e.num(3, 2);
+  if (t < 31) e.num(t, 5); else { e.num(31, 5); e.var(t - 31); }
+}
+function lerTipo5(l) {
+  const c = l.num(2);
+  if (c < 3) return COMUNS_5[c];
+  const t = l.num(5);
+  return TIPOS_1[t < 31 ? t : 31 + l.var()];
+}
+const padraoDe = (c) => (Array.isArray(c[1]) ? c[2] : c[4]);
+function escreverParametros5(e, tipo, p, pular, ultimos, tabela = TABELAS[5]) {
+  const lista = tabela[tipo].filter((c) => c[0] !== pular), valor = (c) => (p[c[0]] === undefined ? padraoDe(c) : p[c[0]]);
+  const chave = `${tipo}/${pular}`, este = JSON.stringify(lista.map(valor)), antes = ultimos.get(chave);
+  ultimos.set(chave, este);
+  if (antes !== undefined) { e.bit(antes === este); if (antes === este) return; }
+  const todos = lista.every((c) => valor(c) === padraoDe(c));
+  if (lista.length > 1) { e.bit(!todos); if (todos) return; }
+  for (const c of lista) {
+    const v = valor(c), opcoes = Array.isArray(c[1]) ? c[1] : null;
+    if (v === padraoDe(c)) { e.bit(0); continue; }
+    e.bit(1);
+    if (opcoes) { e.num(Math.max(0, opcoes.indexOf(v)), bitsPara(opcoes.length)); continue; }
+    const passos = larguraDaBarra(c), k = (v - c[1]) / c[3], kr = Math.round(k);
+    if (Math.abs(k - kr) < 1e-9 && kr >= 0 && kr <= passos) { e.bit(0); e.num(kr, bitsPara(passos + 1)); }
+    else { e.bit(1); e.real5(v); }
+  }
+}
+function lerParametros5(l, tipo, pular, ultimos, tabela = TABELAS[5]) {
+  const lista = tabela[tipo].filter((c) => c[0] !== pular), chave = `${tipo}/${pular}`, antes = ultimos.get(chave);
+  if (antes && l.bit()) return { ...antes };
+  const p = {};
+  if (lista.length > 1 && !l.bit()) for (const c of lista) p[c[0]] = padraoDe(c);
+  else for (const c of lista) {
+    const [id] = c, opcoes = Array.isArray(c[1]) ? c[1] : null;
+    if (!l.bit()) { p[id] = padraoDe(c); continue; }
+    if (opcoes) { const i = l.num(bitsPara(opcoes.length)); if (i >= opcoes.length) erro("Código com erro."); p[id] = opcoes[i]; continue; }
+    const passos = larguraDaBarra(c);
+    if (l.bit()) p[id] = l.real5();
+    else { const k = l.num(bitsPara(passos + 1)); if (k > passos) erro("Código com erro."); p[id] = Number((c[1] + k * c[3]).toFixed(6)); }
+    if (!Number.isFinite(p[id]) || Math.abs(p[id]) > 100000) erro("Código com erro.");
+  }
+  ultimos.set(chave, p);
+  return { ...p };
+}
+function escrever5(blocos, con, nome, quem, tema, formato = 5) {
+  const e = new Escritor(), ultimos = new Map(), tabela = TABELAS[formato];
+  e.num(formato, 6);
+  const [maior, menor] = VERSAO_DO_JOGO.split(".").map((x) => Number(x) || 0);
+  e.var(maior); e.var(menor);
+  e.num(Math.max(0, TEMAS_1.indexOf(tema)), 4);
+  e.texto6(nome); e.texto6(quem);
+  e.var(blocos.length);
+  let ultimo = [0, 0];
+  const ordem = ordemDosBlocos(blocos, con, true);
+  ordem.forEach((achou, n) => {
+    const b = blocos[achou.i];
+    escreverTipo5(e, b.tipo);
+    const simples = !achou.solto && achou.o === n - 1 && achou.modo === "entrada" && achou.meu === 0 && achou.dele === 0;
+    e.bit(simples);
+    let pular = null;
+    if (achou.solto) {
+      e.bit(0);
+      if (Number.isInteger(b.x) && Number.isInteger(b.y)) { e.bit(0); e.tam(b.x - ultimo[0]); e.tam(b.y - ultimo[1]); ultimo = [b.x, b.y]; }
+      else { e.bit(1); e.real5(b.x); e.real5(b.y); }
+      const g = b.params.giro || 0;
+      if (Number.isInteger(g / 45)) { e.bit(0); e.num((((g / 45) % 8) + 8) % 8, 3); }
+      else if (Number.isInteger(g) && g > -180 && g <= 180) { e.bit(1); e.bit(0); e.num(g + 179, 9); }
+      else { e.bit(1); e.bit(1); e.real5(g); }
+    } else {
+      const deles = con[ordem[achou.o].i][achou.modo === "entrada" ? "saidas" : "entradas"];
+      if (!simples) {
+        e.bit(1);
+        e.var(n - 1 - achou.o);
+        e.bit(achou.modo === "saida");
+        const meus = con[achou.i][achou.modo === "entrada" ? "entradas" : "saidas"];
+        if (meus.length > 1) e.bit(achou.meu);
+        if (deles.length > 1) e.bit(achou.dele);
+      }
+      if (achou.modo === "entrada" && achou.meu === 0 && "corredor" in b.params && !BLOCOS[b.tipo].larguraFixa) {
+        const igual = Math.abs(b.params.corredor - deles[achou.dele].W) < 1e-9;
+        e.bit(igual);
+        if (igual) pular = "corredor";
+      }
+    }
+    escreverParametros5(e, b.tipo, b.params, pular, ultimos, tabela);
+  });
+  const bytes = e.fim();
+  return paraTexto(bytes) + conferencia(bytes);
+}
+
 
 // ---------- Código → pista ----------
 // Devolve {nome, autor, tema, modo: "cima", blocos, versao (do jogo, ex. "1.0")}
@@ -278,7 +453,7 @@ export function decodificar(texto) {
   const [meuMaior, meuMenor] = VERSAO_DO_JOGO.split(".").map((x) => Number(x) || 0);
   const maisNova = maior > meuMaior || (maior === meuMaior && menor > meuMenor);
   try {
-    return lerOResto(l, versao, TABELAS[formato]);
+    return formato >= 5 ? ler5(l, versao, TABELAS[formato]) : lerOResto(l, versao, TABELAS[formato]);
   } catch (e) {
     if (maisNova && e instanceof ErroDeCodigo) erro(`Pista feita na v${versao} (mais nova que esta, v${VERSAO_DO_JOGO}): atualize o programa.`);
     throw e;
@@ -294,7 +469,7 @@ function lerOResto(l, versao, tabela) {
   const blocos = [];
   for (let id = 1; id <= n; id++) {
     const tipo = TIPOS_1[l.num(5)];
-    if (!tipo || !BLOCOS[tipo]) erro("Código com um bloco desconhecido.");
+    if (!tipo || !BLOCOS[tipo] || !tabela[tipo]) erro("Código com um bloco desconhecido.");   // (tabela: o Começo: Reto só existe no formato 4)
     const b = { id, tipo, x: 0, y: 0, espelhado: false, params: {} };
     if (!l.bit()) {
       b.x = l.real(); b.y = l.real();
@@ -325,11 +500,63 @@ function lerOResto(l, versao, tabela) {
   return { nome, autor, tema, modo: "cima", blocos, versao };
 }
 
+// A leitura do FORMATO 5 (o código curto; ver escrever5)
+function ler5(l, versao, tabela = TABELAS[5]) {
+  const tema = TEMAS_1[l.num(4)] || "classico";
+  const nome = limparTexto(l.texto6(), TAMANHO_DO_NOME), autor = limparTexto(l.texto6(), TAMANHO_DO_AUTOR);
+  if (!nome || !autor) erro("Nome ou autor com letras que não podem.");
+  const n = l.var();
+  if (n < 1) erro("A pista não tem blocos.");
+  if (n > MAXIMO_DE_BLOCOS) erro(`No máximo ${MAXIMO_DE_BLOCOS} blocos.`);
+  const blocos = [], ultimos = new Map();
+  let ultimo = [0, 0];
+  for (let id = 1; id <= n; id++) {
+    const tipo = lerTipo5(l);
+    if (!tipo || !BLOCOS[tipo] || !tabela[tipo]) erro("Código com um bloco desconhecido.");
+    const b = { id, tipo, x: 0, y: 0, espelhado: false, params: {} };
+    const simples = l.bit();
+    if (!simples && !l.bit()) {
+      if (!l.bit()) { b.x = ultimo[0] + l.tam(); b.y = ultimo[1] + l.tam(); ultimo = [b.x, b.y]; }
+      else { b.x = l.real5(); b.y = l.real5(); }
+      if (!(Math.abs(b.x) <= COORDENADA_MAXIMA && Math.abs(b.y) <= COORDENADA_MAXIMA)) erro("Bloco fora do campo.");
+      const g = !l.bit() ? l.num(3) * 45 : !l.bit() ? l.num(9) - 179 : l.real5();
+      if (!Number.isFinite(g) || Math.abs(g) > 100000) erro("Código com erro.");
+      b.params = { ...parametrosDoBloco(tipo, lerParametros5(l, tipo, null, ultimos, tabela)), giro: normalizarGiro(g) };
+    } else {
+      let j = blocos.length - 1, modo = "entrada", meu = 0, dele = 0;
+      if (!simples) {
+        j = blocos.length - 1 - l.var();
+        modo = l.bit() ? "saida" : "entrada";
+      }
+      if (j < 0) erro("Código com erro (encaixe).");
+      if (!simples) {
+        const meus = conexoesDoBloco({ ...b, params: parametrosDoBloco(tipo) })[modo === "entrada" ? "entradas" : "saidas"].length;
+        const d = conexoesDoBloco(blocos[j])[modo === "entrada" ? "saidas" : "entradas"].length;
+        meu = meus > 1 ? l.bit() : 0; dele = d > 1 ? l.bit() : 0;
+        if (meu >= meus) erro("Código com erro (encaixe).");
+      }
+      const deles = conexoesDoBloco(blocos[j])[modo === "entrada" ? "saidas" : "entradas"];
+      if (!deles[dele]) erro("Código com erro (encaixe).");
+      let pular = null;
+      if (modo === "entrada" && meu === 0 && "corredor" in parametrosDoBloco(tipo) && !BLOCOS[tipo].larguraFixa && l.bit()) pular = "corredor";
+      const lidos = lerParametros5(l, tipo, pular, ultimos, tabela);
+      if (pular) lidos.corredor = deles[dele].W;
+      b.params = parametrosDoBloco(tipo, lidos);
+      const largura = b.params.corredor;
+      encaixar(b, modo, meu, deles[dele]);
+      if (largura !== undefined && !pular) b.params.corredor = largura;
+      if (!(Math.abs(b.x) <= COORDENADA_MAXIMA && Math.abs(b.y) <= COORDENADA_MAXIMA)) erro("Bloco fora do campo.");
+    }
+    blocos.push(b);
+  }
+  return { nome, autor, tema, modo: "cima", blocos, versao };
+}
+
 // Lê o código e confere se a pista corre (COMEÇO, FINAL, nada um dentro do
 // outro). Devolve {pista, analise} ou levanta ErroDeCodigo.
 export function lerPista(texto) {
   const pista = decodificar(texto);
-  const analise = montarPista(pista, { quantas: 1000 });
+  const analise = montarPista(pista, { quantas: 1000, campo: TAMANHO_DO_CAMPO });
   if (!analise.ok) erro(`A pista tem um problema: ${analise.erros[0] ? analise.erros[0].texto : "não dá para correr."}`);
   return { pista, analise };
 }

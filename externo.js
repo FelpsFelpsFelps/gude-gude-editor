@@ -24,7 +24,7 @@ import { ErroDeCodigo, TAMANHO_DO_AUTOR, TAMANHO_DO_NOME, codificar, lerPista, l
 import { VERSAO_DO_JOGO } from "./versao.js";
 import { distanciaNoCaminho, montarPista, podeTestar } from "./blocos.js";
 import { PASSO, RAIO, alturaDoQuique, alturaNoAr, criarSimulacao, largar, liberar, lugaresNoCheckpoint, passo } from "./fisica.js";
-import { VISUAL_PADRAO, criarDesenho, desenharBandeira, desenharFunilSimples, desenharQuadro, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
+import { VISUAL_PADRAO, criarDesenho, desenharBandeira, desenharFunilSimples, desenharPortaisSimples, desenharQuadro, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
 import { CORES } from "./bolinhas.js";
 // (a física — Rapier, ~1,5 MB — só é baixada ao abrir o TESTE: o site abre mais rápido)
 let RAPIER = null;
@@ -168,6 +168,7 @@ function aoTestar(def, aoVoltar) {
   teste.checkpoints = (Array.isArray(def.checkpoints) ? def.checkpoints : []).filter((q) => Array.isArray(q)).slice(0, 3)
     .sort((a, b) => distanciaNoCaminho(analise.pista, a) - distanciaNoCaminho(analise.pista, b));   // (na ordem da pista)
   teste.comeco = teste.checkpoints.length ? 0 : -1;
+  teste.aceitouLento = false;   // (cada teste novo confere a lentidão de novo)
   $("teste-externo").hidden = false;
   $("teste-nome").textContent = `TESTE · ${def.nome || "Pista sem nome"}`;
   ajustarTela();
@@ -175,9 +176,51 @@ function aoTestar(def, aoVoltar) {
   recomecar();
   return null;
 }
+// O QUE O TESTE ESTÁ FAZENDO (02/12, pedido do usuário: no celular, aberto pelo
+// app do Google, o teste ficava todo preto). Antes, enquanto a física (~1,5 MB)
+// baixava, ou se ela falhava, nada era desenhado e não aparecia nenhum aviso.
+// Agora a pista aparece na hora (sem bolinhas), com "Carregando a física…", e
+// um erro vira uma mensagem na tela (com o motivo, para o usuário mandar).
+// (SEGURANÇA, pedido do usuário: "pelo menos conseguir voltar" — todo aviso
+// tem o botão Voltar ao editor, por cima de tudo; botoes = [[texto, ícone, ação]])
+function situacaoDoTeste(texto, erro = false, botoes = []) {
+  const caixa = $("teste-situacao");
+  caixa.replaceChildren();
+  if (texto) caixa.append(el("p", "", texto));
+  if (texto && botoes.length) {
+    const linha = el("div", "botoes-da-situacao");
+    for (const [rotulo, nome, acao] of botoes) { const b = el("button", ""); b.append(icone(nome), document.createTextNode(" " + rotulo)); b.addEventListener("click", acao); linha.append(b); }
+    caixa.append(linha);
+  }
+  caixa.classList.toggle("erro", !!erro); caixa.hidden = !texto;
+}
+const VOLTAR = ["Voltar ao editor", "arrow-back-up", () => sairDoTeste()];
+const motivoDoErro = (e) => String((e && (e.message || e.name)) || e || "desconhecido").slice(0, 160);
+function mostrarErroDoTeste(e, onde) {
+  if (teste.erro) return;   // (só o primeiro: o mesmo erro a cada quadro não pisca)
+  teste.erro = true;
+  situacaoDoTeste(`O teste não conseguiu ${onde} neste navegador.\nTente "Recomeçar". Se continuar, abra o site no Chrome ou no Safari.\n(motivo: ${motivoDoErro(e)})`, true,
+    [["Recomeçar", "refresh", () => recomecar(true)], VOLTAR]);
+  console.error("TESTE:", e);
+}
+const SIM_VAZIO = { bolinhas: [], pedacos: [], rotores: [], caixas: null, porteira: false, passos: 0, largou: false, chegaram: [], sairam: [], tempo: 0 };
 async function recomecar(manterCamera = false) {
-  rapierPronto = rapierPronto || import("./rapier2d-compat-0.14.0.es.js").then((m) => { RAPIER = m.default; return RAPIER.init(); });
-  await rapierPronto;
+  teste.erro = false; teste.lentidao = 0;
+  if (teste.pausouSozinho) { teste.pausouSozinho = false; pausarTeste(false); }   // (a pausa da lentidão não fica para o próximo teste)
+  if (!RAPIER) $("teste-largar").disabled = true;   // (até a física chegar)
+  if (!teste.rodando) { teste.rodando = true; requestAnimationFrame(quadro); }   // (a pista já aparece enquanto a física carrega)
+  if (!RAPIER) {
+    situacaoDoTeste("Carregando a física…");
+    rapierPronto = rapierPronto || import("./rapier2d-compat-0.14.0.es.js").then((m) => m.default.init().then(() => { RAPIER = m.default; }));
+    try { await rapierPronto; }
+    catch (e) { rapierPronto = null; mostrarErroDoTeste(e, "carregar a física"); return; }   // (o próximo Recomeçar tenta de novo)
+    if ($("teste-externo").hidden) return;   // (saiu do teste enquanto carregava)
+  }
+  situacaoDoTeste("");
+  try { montarSimulacaoDoTeste(manterCamera); }
+  catch (e) { mostrarErroDoTeste(e, "montar a pista"); }
+}
+function montarSimulacaoDoTeste(manterCamera) {
   if (teste.sim) { liberar(teste.sim); teste.sim = null; }
   if (!noCheckpoint() && $("teste-quantas").disabled) { $("teste-quantas").disabled = false; $("teste-quantas").value = $("teste-quantas").dataset.antes || 200; }   // (voltou para o Início: o número de antes)
   const quantas = noCheckpoint() ? BOLINHAS_NO_CHECKPOINT : Math.max(10, Math.min(1000, Math.round(Number($("teste-quantas").value) || 200)));
@@ -195,12 +238,12 @@ async function recomecar(manterCamera = false) {
   sim.bolinhas.forEach((b, i) => { b.skin = 1 + (i % 5); });   // (só as cores: sem imagens)
   teste.sim = sim; teste.largou = false; teste.acumulado = 0; teste.ultimo = performance.now();
   $("teste-largar").disabled = false;
-  if (!teste.rodando) { teste.rodando = true; requestAnimationFrame(quadro); }
 }
 function sairDoTeste() {
   teste.rodando = false;
   const campo = $("teste-quantas"); if (campo.disabled) { campo.disabled = false; campo.value = campo.dataset.antes || 200; }
   if (teste.sim) { liberar(teste.sim); teste.sim = null; }
+  situacaoDoTeste("");
   $("teste-externo").hidden = true;
   const voltar = teste.voltar; teste.voltar = null;
   if (voltar) voltar();
@@ -211,6 +254,7 @@ $("teste-voltar").addEventListener("click", sairDoTeste);
 for (const b of document.querySelectorAll("[data-modo]")) {
   b.addEventListener("click", () => {
     teste.modo = b.dataset.modo;
+    if (teste.sim && teste.erro) { teste.erro = false; situacaoDoTeste(""); }   // (trocou o visual: tenta desenhar de novo)
     for (const x of document.querySelectorAll("[data-modo]")) x.classList.toggle("escolhido", x === b);
     if (teste.modo === "3d") mostrarAviso3d(); else esconderAviso3d();
   });
@@ -321,14 +365,43 @@ window.addEventListener("keydown", (e) => {
 });
 function quadro(agora) {
   if (!teste.rodando) return;
+  try { desenharQuadroDoTeste(agora); } catch (e) { mostrarErroDoTeste(e, teste.modo === "3d" ? "desenhar o 3D (volte para o 2D)" : "desenhar a pista"); }
+  requestAnimationFrame(quadro);
+}
+// (SEGURANÇA: se a física ficar MUITO lenta neste navegador — um quadro de
+// mais de 0,5 s ou ~0,15 s em média — o teste PAUSA sozinho, para a página
+// ficar livre, e pergunta: continuar devagar ou voltar ao editor)
+function medirLentidao(ms) {
+  teste.lentidao = (teste.lentidao || 0) * 0.8 + ms * 0.2;
+  if (teste.aceitouLento || teste.pausado || !(ms > 500 || teste.lentidao > 150)) return;
+  pausarTeste(true); teste.pausouSozinho = true;
+  situacaoDoTeste("A física está muito lenta neste navegador, então o teste pausou.\nDiminua as bolinhas, ou abra o site no Chrome ou no Safari.", false,
+    [["Continuar devagar", "player-play", () => { teste.aceitouLento = true; teste.pausouSozinho = false; situacaoDoTeste(""); pausarTeste(false); }], VOLTAR]);
+}
+function desenharQuadroDoTeste(agora) {
+  if (!teste.sim) {   // (a física ainda carregando: só a pista, sem bolinhas)
+    if (teste.pista) { const dpr = Math.min(2, window.devicePixelRatio || 1); desenharSimples(SIM_VAZIO, 0, dpr, agora); desenharBandeirasDoTeste(SIM_VAZIO, dpr); }
+    return;
+  }
   const sim = teste.sim;
-  if (sim) {
+  {
     // passo fixo (como na corrida): até 4 passos por quadro
     // (pausado: não anda; câmera lenta: 20% do tempo, como na corrida)
     const dt = teste.pausado ? 0 : ((agora - teste.ultimo) / 1000) * (teste.lenta ? 0.2 : 1);
     teste.acumulado = Math.min(teste.acumulado + dt, PASSO * 4);
     teste.ultimo = agora;
-    while (teste.acumulado >= PASSO) { if (sim.largou || !noCheckpoint()) passo(sim); teste.acumulado -= PASSO; }
+    // (TEMPO MÁXIMO DA FÍSICA POR QUADRO, 02/12: num celular fraco cada passo
+    // pode demorar muito; com até 4 por quadro a página travava — tela preta e
+    // nenhum botão respondia. Agora para em ~25 ms: o teste fica em câmera
+    // lenta, mas a tela e os botões continuam respondendo. Os passos são os
+    // mesmos, só mais devagar.)
+    const inicio = performance.now();
+    while (teste.acumulado >= PASSO) {
+      if (sim.largou || !noCheckpoint()) passo(sim);
+      teste.acumulado -= PASSO;
+      if (performance.now() - inicio > 25) { teste.acumulado = 0; break; }
+    }
+    medirLentidao(performance.now() - inicio);
     const fracao = teste.acumulado / PASSO, dpr = Math.min(2, window.devicePixelRatio || 1);
     if (teste.modo === "3d") {
       if (!teste.desenho) teste.desenho = criarDesenho(teste.pista, { ...VISUAL_PADRAO, tema: teste.pista.tema });
@@ -341,7 +414,6 @@ function quadro(agora) {
     const t = sim.largou ? Math.max(0, sim.tempo - (sim.tempoDaLargada || 0)) : 0;
     $("teste-tempo").textContent = `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
   }
-  requestAnimationFrame(quadro);
 }
 function bandeirasDoTeste(sim) {
   if (!(teste.checkpoints || []).length || !sim || sim.largou) return [];
@@ -398,6 +470,8 @@ function desenharSimples(sim, fracao, dpr, agora) {
   // BUMPER e CAIXA: a caixa só até quebrar; depois, os pedaços (como a física)
   const inteiras = (p.caixas || []).filter((_, i) => !sim.caixas || !sim.caixas[i] || sim.caixas[i].quebrou === null);
   desenharSoltosSimples(ctx, { bumpers: p.bumpers, caixas: inteiras }, paleta, cam.zoom, false);
+  // PORTAL (02/12): o Azul e o Rosa como no editor, sem a seta do Rosa (ela é só para montar)
+  desenharPortaisSimples(ctx, p, cam.zoom, segundos, null, false);
   const agoraNaFisica = sim.passos + fracao;
   for (const pd of sim.pedacos || []) {
     if (pd.sumiu !== null || (pd.caiu !== null && agoraNaFisica - pd.caiu > 20)) continue;

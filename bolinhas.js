@@ -60,16 +60,23 @@ export const luzDaBolinha = (() => {
   return c;
 })();
 
-// O brilho da skin de sub (idêntico ao de corrida.js)
-export const brilhoDeSub = (() => {
-  const c = document.createElement("canvas");
-  c.width = c.height = 128;
-  const g = c.getContext("2d");
+// O brilho da skin de sub/membro (o brilho no chão embaixo da bolinha 5): na
+// COR DO NOME DO DONO (02/12, pedido do usuário; ajustável na aba Visual do
+// painel — a página da corrida chama pintarBrilhoDeSub; o editor fica no rosa)
+export const brilhoDeSub = document.createElement("canvas");
+brilhoDeSub.width = brilhoDeSub.height = 128;
+let corDoBrilhoDeSub = null;
+export function pintarBrilhoDeSub(cor) {
+  if (!/^#[0-9a-f]{6}$/i.test(cor) || cor === corDoBrilhoDeSub) return;
+  corDoBrilhoDeSub = cor;
+  const [r, gr, bl] = [1, 3, 5].map((i) => parseInt(cor.slice(i, i + 2), 16));
+  const g = brilhoDeSub.getContext("2d");
+  g.clearRect(0, 0, 128, 128);
   const halo = g.createRadialGradient(64, 64, 10, 64, 64, 64);
-  halo.addColorStop(0, "rgba(254,56,103,0.9)"); halo.addColorStop(0.4, "rgba(254,56,103,0.35)"); halo.addColorStop(1, "rgba(254,56,103,0)");
+  halo.addColorStop(0, `rgba(${r},${gr},${bl},0.9)`); halo.addColorStop(0.4, `rgba(${r},${gr},${bl},0.35)`); halo.addColorStop(1, `rgba(${r},${gr},${bl},0)`);
   g.fillStyle = halo; g.fillRect(0, 0, 128, 128);
-  return c;
-})();
+}
+pintarBrilhoDeSub("#fe3867");
 
 // As imagens das skins: a lista vem do programa (GET /corrida/estado, campo
 // "skins": skin → "arquivo?v=versão"; só leitura, não muda nada na corrida)

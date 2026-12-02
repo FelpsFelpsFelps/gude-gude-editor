@@ -17,7 +17,8 @@ export const TEMA_PADRAO = "classico";
 // borda é mais larga e dá o contraste com o fundo; brilho: um halo largo por
 // baixo, só no Neon). pino: [miolo, aro]. campo: a cor do campo de força
 // (r, g, b). grade: as linhas da grade do editor. enfeite: os detalhes do
-// fundo (ver desenharFundo).
+// fundo (ver desenharFundo). listras (opcional, só o Natal): as paredes de
+// bengala doce (ver desenharTopoDasParedes).
 export const TEMAS = {
   classico: {   // (chão de planta técnica: "blueprint")
     nome: "Clássico", terreno: "#4f93e0", fundo: ["#0c2a5c", "#133a78"],
@@ -55,6 +56,17 @@ export const TEMAS = {
     nome: "Praia", terreno: "#e8cd93", fundo: ["#2a7f9e", "#43a6c4"],
     parede: ["#8a5a2b", "#fff4dc"], pino: ["#e86f4c", "#ffd9c2"],
     campo: "255, 255, 255", grade: "120, 80, 40", enfeite: "poeira",
+  },
+  // NATAL (02/12, pedido do usuário: "NEVE + verde escuro com vermelho"; escolhido
+  // numa prévia — o "G": o verde liso parecia mesa de sinuca, o xadrez no piso
+  // ficou feio). O chão é a neve do tema Neve; listras: as paredes de BENGALA
+  // DOCE [cor, cor, tamanho do padrão: a listra tem 1/4 dele] (só no 3D: o
+  // editor, o TESTE simples e as miniaturas usam a cor lisa). É o tema das
+  // PISTAS NOVAS do editor (TEMA_DAS_PISTAS_NOVAS em cima/editor.js).
+  natal: {
+    nome: "Natal", terreno: "#e8eef0", fundo: ["#0f4a2a", "#17603a"],
+    parede: ["#ffffff", "#d62a2a"], pino: ["#d62a2a", "#ffffff"], listras: ["#d62a2a", "#ffffff", 72],
+    campo: "230, 80, 80", grade: "255, 255, 255", enfeite: "neve",
   },
 };
 export const temaDe = (id) => TEMAS[id] || TEMAS[TEMA_PADRAO];
