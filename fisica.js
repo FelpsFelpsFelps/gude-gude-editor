@@ -325,7 +325,17 @@ export function lugaresNoCheckpoint(pista, ponto, quantas = 30) {
   }
   return lugares;
 }
-export const CCD_DAS_BOLINHAS = false;   // FORK: true = como no original
+// FORK (desempenho, medido numa pista real da comunidade com 10k: −17% no
+// passo): CCD só para a bolinha RÁPIDA. O CCD (detecção contínua de colisão)
+// impede que uma bolinha muito rápida "pule" uma parede de um passo para o
+// outro; devagar não tem como pular, e o CCD custa caro em todas. A regra é a
+// mesma para todas as bolinhas: acima de CCD_ACIMA m/s liga, abaixo desliga
+// (conferido antes de cada passo do motor). Medido numa corrida: ~1.700 passos
+// de bolinha acima de 31 m/s fora da roleta — ela atravessaria a parede a
+// partir daí (raio + meia parede = 15,5 px por passo); 20 m/s = 10 px, com folga.
+// CCD_SEMPRE = true volta a ser exatamente como no original.
+export const CCD_SEMPRE = false, CCD_ACIMA = 20;
+const CCD_ACIMA2 = CCD_ACIMA * CCD_ACIMA;
 export function colocarBolinhas(sim, { quantas = 100, semente = 1, lugares: lugaresDados = null } = {}) {
   const { RAPIER, mundo, pista, ajuste: a } = sim;
   sim.semente = semente;
@@ -333,12 +343,9 @@ export function colocarBolinhas(sim, { quantas = 100, semente = 1, lugares: luga
   const lugares = lugaresDados ? lugaresDados.slice(0, quantas) : lugaresDaLargada(pista, quantas, semente), n = lugares.length;
   for (let i = 0; i < n; i++) {
     const [x, y] = lugares[i], tx = 0, ty = 0;
-    // FORK (desempenho, medido numa pista real da comunidade com 10k: −17% no passo): SEM CCD.
-    // A bolinha mais rápida (bumper no máximo, 30 m/s) anda 15 px por passo,
-    // menos que o raio dela + meia parede (15,5 px): não atravessa parede.
-    // O canhão voa sem colisão e as pás rápidas têm a varredura própria.
+    // (FORK: o CCD começa desligado — paradas na largada; ver CCD_ACIMA)
     const corpo = mundo.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(m(x + tx), m(y + ty))
-      .setCcdEnabled(CCD_DAS_BOLINHAS).setLinearDamping(a.atrito).setAngularDamping(a.giro));
+      .setCcdEnabled(CCD_SEMPRE).setLinearDamping(a.atrito).setAngularDamping(a.giro));
     const colisor = mundo.createCollider(RAPIER.ColliderDesc.ball(m(RAIO)).setRestitution(a.quiqueBolinha).setFriction(0.05).setDensity(1), corpo);
     sim.bolinhas.push({ id: i, corpo, colisor, massa: corpo.mass(), x: x + tx, y: y + ty, ax: x + tx, ay: y + ty, g: 0, ag: 0,
                         viva: true, chegou: false, tempo: null, parada: 0, lenta: 0 });
@@ -697,6 +704,10 @@ export function passo(sim) {
     const v00 = b.corpo.linvel();
     let vx = v00.x, vy = v00.y;
     if (SALTO_DA_PAREDE.ligado) { b.vx0 = vx; b.vy0 = vy; }
+    // CCD só rápida (ver CCD_ACIMA): toda mudança grande de velocidade (bumper,
+    // pás, canhão pousando, saída do funil) acontece depois do passo do motor,
+    // então é vista aqui antes do próximo; só chama o Rapier quando muda
+    if (!CCD_SEMPRE) { const rapida = vx * vx + vy * vy > CCD_ACIMA2; if (rapida !== !!b.ccd) { b.corpo.enableCcd(rapida); b.ccd = rapida; } }
     // TURBO: dentro dele, um empurrão a mais (forca, m/s²) na direção dele —
     // que é a do trecho em que ele está (regra de direção). Igual ao turbo da
     // corrida original: força constante enquanto a bolinha está dentro.
