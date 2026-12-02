@@ -16,7 +16,7 @@
 
 import { BEIRADA, ESPESSURA, RAIO, alturaDoQuique, alturaNoAr, emCimaDoPiso, sorteador } from "./fisica.js";
 import { TEMAS, TEMA_PADRAO } from "./temas.js";
-import { adesivoDaSkin, adesivosDeImagem, brilhoDeSub, luzDaBolinha } from "./bolinhas.js";
+import { CORES, adesivoDaSkin, adesivosDeImagem, brilhoDeSub, luzDaBolinha } from "./bolinhas.js";
 
 // VISUAL APROVADO pelo usuário (Etapa 1; revisão de 28/11): é a referência
 // da corrida nova. Não mudar sem necessidade; se precisar (técnica ou
@@ -809,8 +809,12 @@ export function desenharQuadro(d, ctx, cam, w, h, dpr, sim, fracao, agora, antes
     vivas.push([b, px, py, esc, b.quique ? alturaDoQuique(sim, b, fracao) : 0]);
   }
   if (pula.has("bolinhas")) vivas.length = 0;
+  // FORK (desenho leve): de longe a bolinha tem poucos px na tela — a sombra
+  // de contato some (não se vê) e, menor ainda, a bolinha vira um ponto na cor
+  // da skin, desenhado em lote (um preenchimento por cor). Só visual.
+  const raioNaTela = RAIO * z, comoPonto = raioNaTela < DESENHO_LEVE.pontoAte;
   const sc = d.sombraDeContato;
-  for (const [, x, y, esc] of vivas) {
+  if (raioNaTela >= DESENHO_LEVE.sombraAte) for (const [, x, y, esc] of vivas) {
     if (esc === 1) ctx.drawImage(sc.canvas, x + sc.x0, y + sc.y0, sc.w, sc.h);
     else ctx.drawImage(sc.canvas, x + sc.x0 * esc, y + sc.y0 * esc, sc.w * esc, sc.h * esc);
   }
@@ -837,11 +841,19 @@ export function desenharQuadro(d, ctx, cam, w, h, dpr, sim, fracao, agora, antes
     }
     return false;
   };
+  const pontosPorCor = comoPonto ? new Map() : null, ladoMinimo = 1.2 / z;
   for (const [b, x0, y0, esc, hq] of vivas) {
     if (portas.length && entrandoNoCanhao(x0, y0)) continue;
     // (hq: o pulinho de quem bateu forte e a parede segurou; a sombra fica no chão)
     const [qx, qy] = hq ? alto(hq) : [0, 0];
     const x = x0 + bx * esc + qx, y = y0 + by * esc + qy, R = RAIO * esc;
+    if (pontosPorCor) {
+      const cor = corDaSkin(b.skin), lado = Math.max(2 * R, ladoMinimo);
+      let lista = pontosPorCor.get(cor);
+      if (!lista) pontosPorCor.set(cor, (lista = []));
+      lista.push(x - lado / 2, y - lado / 2, lado);
+      continue;
+    }
     if (b.skin === 5) {
       ctx.globalAlpha = pulso;
       ctx.drawImage(brilhoDeSub, x - R * 3, y - R * 3, R * 6, R * 6);
@@ -867,6 +879,12 @@ export function desenharQuadro(d, ctx, cam, w, h, dpr, sim, fracao, agora, antes
       ctx.restore();
     } else ctx.drawImage(adesivo, x - R, y - R, R * 2, R * 2);
     ctx.drawImage(luzDaBolinha, x - R, y - R, R * 2, R * 2);
+  }
+  if (pontosPorCor) for (const [cor, l] of pontosPorCor) {
+    ctx.fillStyle = cor;
+    ctx.beginPath();
+    for (let i = 0; i < l.length; i += 3) ctx.rect(l[i], l[i + 1], l[i + 2], l[i + 2]);
+    ctx.fill();
   }
   // QUEM CHEGOU some num "fade out" rápido (pedido do usuário, 28/11), andando
   // mais um pouco na direção em que vinha
@@ -1300,6 +1318,29 @@ function desenharLadrilhos(d, ctx, z, dpr, vis) {
 // Refeito quando o tamanho na tela muda ou uma imagem de skin chega. Muito
 // de perto (bolinha com mais de 48 px), volta ao jeito direto.
 const GIROS = 128;
+// FORK (desenho leve): raio da bolinha NA TELA (px) abaixo do qual ela vira
+// ponto (pontoAte) e a sombra de contato deixa de ser desenhada (sombraAte)
+export const DESENHO_LEVE = { pontoAte: 2.5, sombraAte: 4 };
+// A cor média do adesivo da skin (imagem ou cor), para o ponto de longe;
+// refeita sozinha quando o adesivo muda (uma imagem de skin chegou)
+const coresMedias = new WeakMap();
+function corDaSkin(skin) {
+  const adesivo = adesivoDaSkin(skin);
+  let cor = coresMedias.get(adesivo);
+  if (!cor) {
+    cor = CORES[skin] || CORES[1];
+    try {
+      const t = document.createElement("canvas");
+      t.width = t.height = 1;
+      const g = t.getContext("2d", { willReadFrequently: true });
+      g.drawImage(adesivo, 0, 0, 1, 1);
+      const [r, gr, b, a] = g.getImageData(0, 0, 1, 1).data;
+      if (a > 0) cor = `rgb(${r}, ${gr}, ${b})`;
+    } catch (erro) { /* (imagem que não deixa ler: fica a cor da skin) */ }
+    coresMedias.set(adesivo, cor);
+  }
+  return cor;
+}
 function atlasDasBolinhas(d, z) {
   const s = Math.ceil(RAIO * 2 * z) + 2;
   if (s > 48) return null;

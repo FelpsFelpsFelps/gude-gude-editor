@@ -1,0 +1,54 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#000">
+<canvas id="c" width="1280" height="720"></canvas><pre id="o" style="color:#fff"></pre>
+<script type="module">
+// Mede só o desenho das BOLINHAS do modo Simples do teste (externo.js):
+// "antigo" = um preenchimento por bolinha, todas (dentro ou fora da tela);
+// "novo" = só as da tela; de longe, um preenchimento por cor (o do fork).
+// Uso: medir-simples.html?n=5000
+const R = "../";
+const RAPIER = (await import(R + "rapier2d-compat-0.14.0.es.js")).default; await RAPIER.init();
+const C = await import(R + "codigo.js"), F = await import(R + "fisica.js"), B = await import(R + "blocos.js"), { CORES } = await import(R + "bolinhas.js");
+const ctx = document.getElementById("c").getContext("2d"), out = document.getElementById("o"), log = (s) => { out.textContent += s + "\n"; };
+const p = B.montarPista(C.lerPista((await (await fetch(new URLSearchParams(location.search).get("pista") || "pista.txt")).text()).trim()).pista).pista;
+const N = +(new URLSearchParams(location.search).get("n") || 5000), cand = [];
+for (let y = p.caixa.y1; y < p.caixa.y2; y += 23) for (let x = p.caixa.x1; x < p.caixa.x2; x += 23) if (p.zonas.some((z) => B.dentroDoPoligono(x, y, z.poligono)) && p.pisos.some((q) => B.dentroDoPoligono(x, y, q))) cand.push([x, y]);
+const passo = cand.length / N, lugares = []; for (let i = 0; i < N && i * passo < cand.length; i++) lugares.push(cand[Math.floor(i * passo)]);
+const sim = F.criarSimulacao(RAPIER, p, { quantas: lugares.length, semente: 7, lugares });
+sim.bolinhas.forEach((b, i) => { b.skin = 1 + (i % 5); });
+const RAIO = F.RAIO, w = 1280, h = 720;
+function antigo(cam) {
+  const z = cam.zoom; ctx.setTransform(z, 0, 0, z, w / 2 - cam.x * z, h / 2 - cam.y * z);
+  for (const b of sim.bolinhas) { if (!b.viva) continue; ctx.fillStyle = CORES[b.skin]; ctx.beginPath(); ctx.arc(b.x, b.y, RAIO, 0, Math.PI * 2); ctx.fill(); }
+}
+function novo(cam) {
+  const z = cam.zoom; ctx.setTransform(z, 0, 0, z, w / 2 - cam.x * z, h / 2 - cam.y * z);
+  const folga = RAIO * 4, vx1 = cam.x - w / 2 / z - folga, vx2 = cam.x + w / 2 / z + folga, vy1 = cam.y - h / 2 / z - folga, vy2 = cam.y + h / 2 / z + folga;
+  const porCor = new Map(), quadradinho = RAIO * z < 2.5, lado = Math.max(RAIO * 2, 1.2 / z);
+  for (const b of sim.bolinhas) {
+    if (!b.viva || b.x < vx1 || b.x > vx2 || b.y < vy1 || b.y > vy2) continue;
+    const cor = CORES[b.skin];
+    if (!quadradinho) { ctx.fillStyle = cor; ctx.beginPath(); ctx.arc(b.x, b.y, RAIO, 0, Math.PI * 2); ctx.fill(); continue; }
+    let l = porCor.get(cor); if (!l) porCor.set(cor, (l = [])); l.push(b.x, b.y);
+  }
+  for (const [cor, l] of porCor) {
+    ctx.fillStyle = cor; ctx.beginPath();
+    for (let i = 0; i < l.length; i += 2) ctx.rect(l[i] - lado / 2, l[i + 1] - lado / 2, lado, lado);
+    ctx.fill();
+  }
+}
+const cx = (p.caixa.x1 + p.caixa.x2) / 2, cy = (p.caixa.y1 + p.caixa.y2) / 2;
+const cams = { toda: { x: cx, y: cy, zoom: Math.min(w / (p.caixa.x2 - p.caixa.x1), h / (p.caixa.y2 - p.caixa.y1)) }, perto: { x: cx, y: cy, zoom: 0.6 } };
+const espera = () => new Promise((r) => setTimeout(r, 16));
+for (const [nome, cam] of Object.entries(cams)) for (const [jeito, f] of [["antigo", antigo], ["novo", novo]]) {
+  const ts = [];
+  for (let i = 0; i < 50; i++) {
+    F.passo(sim);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = "#333"; ctx.fillRect(0, 0, w, h);
+    const t = performance.now(); f(cam); ctx.getImageData(0, 0, 1, 1); ts.push(performance.now() - t);
+    await espera();
+  }
+  ts.sort((a, b) => a - b);
+  log(`${String(sim.bolinhas.length).padStart(5)} bolinhas, camera ${nome.padEnd(5)} ${jeito.padEnd(6)}: mediana=${ts[25].toFixed(2)}ms p90=${ts[45].toFixed(2)}ms`);
+}
+log("FIM");
+</script>

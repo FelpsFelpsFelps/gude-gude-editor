@@ -434,16 +434,32 @@ function desenharSimples(sim, fracao, dpr, agora) {
   if (sim.porteira && p.porteira) { ctx.strokeStyle = "#a78bfa"; ctx.lineWidth = 12; ctx.beginPath(); ctx.moveTo(p.porteira[0], p.porteira[1]); ctx.lineTo(p.porteira[2], p.porteira[3]); ctx.stroke(); }
   // as bolinhas (só a cor de cada uma); as do CANHÃO, no ar, por cima de
   // tudo, um pouco maiores e com a sombra no chão
-  const voando = [];
+  // FORK (desenho leve): só as que aparecem na tela; de longe (poucos px)
+  // viram quadradinhos — nesse tamanho iguais ao círculo — em LOTE por cor (um
+  // preenchimento por cor). De perto, um círculo por bolinha, como antes (medido:
+  // juntar muitos círculos num caminho só ficava mais lento)
+  const voando = [], folga = RAIO * 4, vx1 = cam.x - w / 2 / z - folga, vx2 = cam.x + w / 2 / z + folga, vy1 = cam.y - h / 2 / z - folga, vy2 = cam.y + h / 2 / z + folga;
+  const porCor = new Map(), quadradinho = RAIO * z < 2.5;
   for (const b of sim.bolinhas) {
     if (!b.viva || b.tubo) continue;
     const x = b.ax + (b.x - b.ax) * fracao, y = b.ay + (b.y - b.ay) * fracao;
+    if (x < vx1 || x > vx2 || y < vy1 || y > vy2) continue;
     if (b.voo) { voando.push([b, x, y]); continue; }
     // (o pulinho de quem bateu forte e a parede segurou: sombra no chão, bolinha em cima)
     const hq = b.quique ? alturaDoQuique(sim, b, fracao) * 0.9 : 0;
     if (hq) { ctx.fillStyle = "rgba(0, 0, 0, 0.25)"; ctx.beginPath(); ctx.arc(x, y, RAIO, 0, Math.PI * 2); ctx.fill(); }
-    ctx.fillStyle = CORES[b.skin] || CORES[1];
-    ctx.beginPath(); ctx.arc(x, y - hq, RAIO, 0, Math.PI * 2); ctx.fill();
+    const cor = CORES[b.skin] || CORES[1];
+    if (!quadradinho) { ctx.fillStyle = cor; ctx.beginPath(); ctx.arc(x, y - hq, RAIO, 0, Math.PI * 2); ctx.fill(); continue; }
+    let lista = porCor.get(cor);
+    if (!lista) porCor.set(cor, (lista = []));
+    lista.push(x, y - hq);
+  }
+  const lado = Math.max(RAIO * 2, 1.2 / z);
+  for (const [cor, l] of porCor) {
+    ctx.fillStyle = cor;
+    ctx.beginPath();
+    for (let i = 0; i < l.length; i += 2) ctx.rect(l[i] - lado / 2, l[i + 1] - lado / 2, lado, lado);
+    ctx.fill();
   }
   for (const [b, x, y] of voando) {
     const { h, arco } = alturaNoAr(sim, b, fracao), f = Math.min(1, arco / Math.max(1, b.voo.altura || 120));

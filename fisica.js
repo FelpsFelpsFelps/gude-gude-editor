@@ -181,6 +181,7 @@ export function emCimaDoPiso(sim, x, y) {
 // resposta é a mesma em qualquer ponto, então vale direto. Perto de qualquer
 // borda (célula marcada -1/0) faz a conta exata de sempre. O resultado é
 // IDÊNTICO ao de antes (conferido pela assinatura); só fica mais rápido.
+const MAXIMO_DE_CELULAS = 4e6;   // FORK: ~20 MB (Int32 + Uint8 por célula)
 const LADO = 15, MEIA_DIAGONAL = LADO * Math.SQRT1_2 + 0.01;  // (120 é múltiplo de 15: cada célula cai numa só da grade grossa)
 function pertoDoContorno(x, y, p, limite) {
   for (let k = 0, j = p.length - 1; k < p.length; j = k++) if (distanciaAoSegmento(x, y, p[j][0], p[j][1], p[k][0], p[k][1]) <= limite) return true;
@@ -193,6 +194,10 @@ function montarCelulas(sim) {
   for (const z of zonas) for (const [x, y] of z.poligono) { x1 = Math.min(x1, x); y1 = Math.min(y1, y); x2 = Math.max(x2, x); y2 = Math.max(y2, y); }
   x1 = Math.floor(x1 / LADO) * LADO; y1 = Math.floor(y1 / LADO) * LADO;
   const nx = Math.ceil((x2 - x1) / LADO) + 1, ny = Math.ceil((y2 - y1) / LADO) + 1;
+  // FORK: pista gigante (blocos muito afastados) criaria uma grade de GBs e
+  // travaria o navegador. Acima do limite, fica sem a grade: as contas exatas
+  // de sempre são usadas (mesmo resultado, só mais devagar).
+  if (nx * ny > MAXIMO_DE_CELULAS) return null;
   const zona = new Int32Array(nx * ny).fill(-1), piso = new Uint8Array(nx * ny);
   const pisos = sim.pista.pisos;
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
@@ -320,6 +325,7 @@ export function lugaresNoCheckpoint(pista, ponto, quantas = 30) {
   }
   return lugares;
 }
+export const CCD_DAS_BOLINHAS = false;   // FORK: true = como no original
 export function colocarBolinhas(sim, { quantas = 100, semente = 1, lugares: lugaresDados = null } = {}) {
   const { RAPIER, mundo, pista, ajuste: a } = sim;
   sim.semente = semente;
@@ -327,8 +333,12 @@ export function colocarBolinhas(sim, { quantas = 100, semente = 1, lugares: luga
   const lugares = lugaresDados ? lugaresDados.slice(0, quantas) : lugaresDaLargada(pista, quantas, semente), n = lugares.length;
   for (let i = 0; i < n; i++) {
     const [x, y] = lugares[i], tx = 0, ty = 0;
+    // FORK (desempenho, medido numa pista real da comunidade com 10k: −17% no passo): SEM CCD.
+    // A bolinha mais rápida (bumper no máximo, 30 m/s) anda 15 px por passo,
+    // menos que o raio dela + meia parede (15,5 px): não atravessa parede.
+    // O canhão voa sem colisão e as pás rápidas têm a varredura própria.
     const corpo = mundo.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(m(x + tx), m(y + ty))
-      .setCcdEnabled(true).setLinearDamping(a.atrito).setAngularDamping(a.giro));
+      .setCcdEnabled(CCD_DAS_BOLINHAS).setLinearDamping(a.atrito).setAngularDamping(a.giro));
     const colisor = mundo.createCollider(RAPIER.ColliderDesc.ball(m(RAIO)).setRestitution(a.quiqueBolinha).setFriction(0.05).setDensity(1), corpo);
     sim.bolinhas.push({ id: i, corpo, colisor, massa: corpo.mass(), x: x + tx, y: y + ty, ax: x + tx, ay: y + ty, g: 0, ag: 0,
                         viva: true, chegou: false, tempo: null, parada: 0, lenta: 0 });
@@ -681,7 +691,12 @@ export function passo(sim) {
     b.ax = b.x; b.ay = b.y; b.ag = b.g;
     if (b.voo || b.tubo) continue;  // CANHÃO voando / FUNIL 3D no cano: nada empurra
     // PULO DA PAREDE: a velocidade de antes do passo (a da batida)
-    if (SALTO_DA_PAREDE.ligado) { const v0 = b.corpo.linvel(); b.vx0 = v0.x; b.vy0 = v0.y; }
+    // FORK (desempenho): a velocidade é lida do Rapier UMA vez por passo e
+    // atualizada aqui a cada impulso (Δv = impulso ÷ massa, o mesmo que o
+    // motor faz) — cada leitura cria e descarta um objeto do WASM
+    const v00 = b.corpo.linvel();
+    let vx = v00.x, vy = v00.y;
+    if (SALTO_DA_PAREDE.ligado) { b.vx0 = vx; b.vy0 = vy; }
     // TURBO: dentro dele, um empurrão a mais (forca, m/s²) na direção dele —
     // que é a do trecho em que ele está (regra de direção). Igual ao turbo da
     // corrida original: força constante enquanto a bolinha está dentro.
@@ -689,7 +704,7 @@ export function passo(sim) {
       const lista = sim.gradeDosTurbos.get(Math.floor(b.x / CELULA) * 65536 + Math.floor(b.y / CELULA));
       if (lista) for (const i of lista) {
         const t = pista.turbos[i];
-        if (dentroDoPoligono(b.x, b.y, t.poligono)) { const kt = t.forca * b.massa * PASSO; b.corpo.applyImpulse({ x: t.dir[0] * kt, y: t.dir[1] * kt }, true); break; }
+        if (dentroDoPoligono(b.x, b.y, t.poligono)) { const kt = t.forca * b.massa * PASSO; b.corpo.applyImpulse({ x: t.dir[0] * kt, y: t.dir[1] * kt }, true); vx += (t.dir[0] * kt) / b.massa; vy += (t.dir[1] * kt) / b.massa; break; }
       }
     }
     const cel = sim.celulas ? celula(sim.celulas, b.x, b.y) : -1, zi = cel >= 0 ? sim.celulas.zona[cel] : -1;
@@ -724,17 +739,19 @@ export function passo(sim) {
     if (fatorDeLado < 1 || freio > 0) {
       // devolve a parte do atrito que o motor tira do movimento de lado (e,
       // com freio, tira mais: FUNIL 3D encostada)
-      const v = b.corpo.linvel(), frente = v.x * d.ux + v.y * d.uy, lx = v.x - frente * d.ux, ly = v.y - frente * d.uy;
+      const v = { x: vx, y: vy }, frente = v.x * d.ux + v.y * d.uy, lx = v.x - frente * d.ux, ly = v.y - frente * d.uy;
       const c = ((1 - fatorDeLado) * a.atrito - freio) * PASSO * b.massa;
       ex += lx * c; ey += ly * c;
-    }    b.corpo.applyImpulse({ x: d.ux * k + ex, y: d.uy * k + ey }, true);
+    }
+    b.corpo.applyImpulse({ x: d.ux * k + ex, y: d.uy * k + ey }, true);
+    vx += (d.ux * k + ex) / b.massa; vy += (d.uy * k + ey) / b.massa;
     // Anti-travamento: devagar no sentido da zona? Primeiro um empurrão a mais
     // para a frente; se continuar devagar por meio segundo (encostada atrás de
     // um pino ou de outra bolinha), o empurrão vira ~70° para um lado, para ela
     // contornar o obstáculo (o lado troca a cada 6 s; é escolhido pela
     // bolinha e pelo passo, sem sorteio: todas as páginas fazem igual)
     if (a.forcaDoMinimo > 0 && d.zona.minimo !== false && sim.largou) {
-      const v = b.corpo.linvel(), noSentido = v.x * d.ux + v.y * d.uy;
+      const noSentido = vx * d.ux + vy * d.uy;
       if (noSentido < a.minimo) {
         b.lenta++;
         let ux = d.ux, uy = d.uy;
@@ -986,6 +1003,9 @@ function varrerPasRapidas(sim) {
     const s = giro > 0 ? 1 : -1, [cx, cy] = r.centro, entre = (Math.PI * 2) / r.pas, w = Math.abs(r.omega);
     for (const b of sim.bolinhas) {
       if (!b.viva || b.voo || b.tubo || !b.corpo) continue;
+      // FORK (desempenho): longe do rotor (pela posição do passo anterior, com
+      // folga maior que o que uma bolinha anda num passo) = nem pergunta ao Rapier
+      if (Math.abs(b.x - cx) > dMax + 60 || Math.abs(b.y - cy) > dMax + 60) continue;
       const p = b.corpo.translation(), dx = p.x * ESCALA - cx, dy = p.y * ESCALA - cy, dist = Math.hypot(dx, dy);
       if (dist < dMin || dist > dMax) continue;
       const folga = (RAIO + r.espessura / 2) / dist, alfa = Math.atan2(dy, dx);

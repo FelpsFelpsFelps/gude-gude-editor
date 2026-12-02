@@ -1,0 +1,36 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#000">
+<!-- Mede o desenho 3D (desenho.js) com N bolinhas espalhadas pela pista. Ver LEIA.md. -->
+<canvas id="c" width="1280" height="720"></canvas><pre id="o" style="color:#fff"></pre>
+<script type="module">
+const R = "../";
+const RAPIER = (await import(R + "rapier2d-compat-0.14.0.es.js")).default; await RAPIER.init();
+const C = await import(R + "codigo.js"); const F = await import(R + "fisica.js"), B = await import(R + "blocos.js"), D = await import(R + "desenho.js");
+const ctx = document.getElementById("c").getContext("2d"), out = document.getElementById("o");
+const log = (s) => { out.textContent += s + "\n"; };
+let canvases = 0; const ce = document.createElement.bind(document); document.createElement = (t) => { if (t === "canvas") canvases++; return ce(t); };
+const CODIGO = (await (await fetch(new URLSearchParams(location.search).get("pista") || "pista.txt")).text()).trim();
+function pista() { const d = C.lerPista(CODIGO).pista; return B.montarPista(d).pista; }
+function bolinhas(p, N) {
+  const cand = [], longe = (x, y) => !p.paredes.some(([a, c, d, e]) => { const dx = d - a, dy = e - c, n = dx*dx+dy*dy||1, t = Math.max(0, Math.min(1, ((x-a)*dx+(y-c)*dy)/n)); return Math.hypot(x-a-t*dx, y-c-t*dy) < 20; });
+  for (let y = p.caixa.y1; y < p.caixa.y2; y += 23) for (let x = p.caixa.x1; x < p.caixa.x2; x += 23) if (p.zonas.some(z => B.dentroDoPoligono(x, y, z.poligono)) && p.pisos.some(q => B.dentroDoPoligono(x, y, q)) && longe(x, y)) cand.push([x, y]);
+  const s = cand.length / N, l = []; for (let i = 0; i < N && i * s < cand.length; i++) l.push(cand[Math.floor(i * s)]); return l;
+}
+const frame = () => new Promise(r => setTimeout(r, 16));
+async function medir(rotulo, p, cam, N = 0, prep = () => {}) {
+  const lug = bolinhas(p, N); const sim = F.criarSimulacao(RAPIER, p, { quantas: lug.length, semente: 7, lugares: lug }); sim.bolinhas.forEach((b, i) => b.skin = 1 + (i % 5)); F.largar(sim); for (let i = 0; i < 60; i++) F.passo(sim);
+  const d = D.criarDesenho(p, { ...D.VISUAL_PADRAO, tema: p.tema });
+  prep(d, p);
+  const aq = []; for (let i = 0; i < 40; i++) { const t = performance.now(); D.desenharQuadro(d, ctx, cam, 1280, 720, 1, sim, 0.5, performance.now()); ctx.getImageData(0, 0, 1, 1); aq.push(performance.now() - t); await frame(); }
+  const ts = []; canvases = 0;
+  for (let i = 0; i < 60; i++) { F.passo(sim); const t = performance.now(); D.desenharQuadro(d, ctx, cam, 1280, 720, 1, sim, 0.5, performance.now()); ctx.getImageData(0, 0, 1, 1); ts.push(performance.now() - t); await frame(); }
+  ts.sort((a, b) => a - b);
+  log(`${rotulo.padEnd(40)} AQUECIMENTO (montando ladrilhos): pior=${Math.max(...aq).toFixed(0)}ms soma=${aq.reduce((a,b)=>a+b).toFixed(0)}ms | depois: mediana=${ts[30].toFixed(1)}ms  canvas novos em 60 quadros=${canvases}`);
+  F.liberar(sim);
+}
+const toda = (p) => ({ x: (p.caixa.x1 + p.caixa.x2) / 2, y: (p.caixa.y1 + p.caixa.y2) / 2, zoom: Math.min(1280 / (p.caixa.x2 - p.caixa.x1), 720 / (p.caixa.y2 - p.caixa.y1)) });
+const q = new URLSearchParams(location.search), N = +q.get("n"), cam = q.get("c");
+let p = pista(); const c0 = toda(p);
+// "perto": a camera no meio da pista, zoom de quem segue uma bolinha
+await medir("pista " + cam + " " + N, p, cam === "toda" ? c0 : { x: c0.x, y: c0.y, zoom: 0.6 }, N);
+log("FIM");
+</script>
