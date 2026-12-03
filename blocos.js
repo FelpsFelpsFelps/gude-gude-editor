@@ -653,6 +653,21 @@ export const encaixarSaida = (b, k, quantas) => encaixar(b, "saida", 0, k, quant
 export const conectados = (a, b) => !!a && !!b && Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1]) < 1.5 &&
   Math.abs(normalizarGiro(((a.t - b.t) * 180) / Math.PI)) < 1.5;
 
+// (03/12) Só reaproveita a montagem COMPLETA para o mesmo nome, tema e
+// blocos, incluindo a ordem. Checkpoints são do Testar, não da montagem.
+export function chaveDaMontagem({ nome, tema, blocos }) {
+  let exata = true;
+  const chave = JSON.stringify([nome, tema, blocos], (_, v) => {
+    if (typeof v === "number" && (!Number.isFinite(v) || Object.is(v, -0))) exata = false;
+    if (typeof v === "undefined" || typeof v === "function" || typeof v === "symbol" || typeof v === "bigint") {
+      exata = false;
+      return null;
+    }
+    return v;
+  });
+  return exata ? chave : null;
+}
+
 // Pista em SEQUÊNCIA (sem giro: as oficiais e as salvas antes da montagem
 // livre): cada bloco encaixado no fim do anterior, como era
 export function encadear(blocos, quantas = 1000) {
