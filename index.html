@@ -866,6 +866,10 @@
                     margin: 0; text-align: center; padding: 10px 18px; border-radius: 10px; background: #3b2f08; border: 2px solid #fcd34d; color: #fde68a;
                     font-size: 17px; font-weight: 700; line-height: 1.35; box-shadow: 0 8px 24px rgba(0,0,0,0.5); }
   #teste-aviso-3d { display: flex; align-items: center; gap: 12px; }
+  /* PAUSA E CÂMERA LENTA EM CIMA, como na corrida (03/12, pedido do usuário):
+     as mesmas bolinhas com o ícone (.avisos/.bolinha-aviso vêm do estilo da
+     corrida), no meio, logo abaixo da barra (o top vem do externo.js) */
+  #teste-avisos { position: absolute; left: 50%; transform: translateX(-50%); z-index: 2; pointer-events: none; }
   #teste-aviso-3d[hidden] { display: none; }
   #teste-aviso-fechar { flex: none; padding: 4px 8px; font-size: 18px; color: #fde68a; background: transparent; border: 1px solid rgba(252, 211, 77, 0.6); border-radius: 8px; }
   #teste-aviso-fechar:hover { background: rgba(252, 211, 77, 0.15); }
@@ -1020,6 +1024,10 @@
     <button id="teste-recomecar"><i class="ti ti-refresh" aria-hidden="true"></i> Recomeçar</button>
     <button id="teste-voltar"><i class="ti ti-arrow-back-up" aria-hidden="true"></i> Editor</button>
     </span>
+  </div>
+  <div id="teste-avisos" class="avisos">
+    <span class="bolinha-aviso pausada" id="teste-pausada" hidden title="Pausado" aria-label="Pausado" role="status"><i class="ti ti-player-pause-filled" aria-hidden="true"></i></span>
+    <span class="bolinha-aviso lenta" id="teste-lenta" hidden title="Câmera lenta (20%)" aria-label="Câmera lenta" role="status"><i class="ti ti-clock-pause" aria-hidden="true"></i></span>
   </div>
   <!-- (centralizar a pista de novo: o zoom não deixa a pista sumir, mas dá para
        arrastar para longe — pedido do usuário, 30/11) -->

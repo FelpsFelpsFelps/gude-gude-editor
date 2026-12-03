@@ -27,7 +27,7 @@
 
 import { BLOCOS, GIRO_PADRAO, GRUPOS, degrauDe, quantosDegraus, valorDoDegrau, TEMA_DE_CIMA, blocoNovo, conexoesDoBloco, dentroDoPoligono, emSequencia, encadear, encaixar,
          TAMANHO_DO_CAMPO, contornoDaSaidaDePortal, geometriaDoBloco, montarPista, normalizarGiro, parametrosDoBloco, podeTestar, transformacao } from "./blocos.js";
-import { COR_DO_PORTAL, desenharBandeira, desenharCanhaoDeCima, desenharFunilSimples, desenharPistaPequena, desenharPortaisSimples, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
+import { COR_DO_PORTAL, desenharBandeira, desenharCanhaoDeCima, desenharFaixasDaChegada, desenharFunilSimples, desenharPistaPequena, desenharPortaisSimples, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
 import { TEMAS } from "./temas.js";
 import { ELEVACAO_DO_CANHAO, RAIO, direcoesDaPista } from "./fisica.js";
 import { VERSAO_DO_JOGO } from "./versao.js";
@@ -1354,6 +1354,7 @@ function alcasAgora() {
   }
   const cs = ids.map((id) => infoDe(id).caixa);
   const x1 = Math.min(...cs.map((c) => c.x1)), y1 = Math.min(...cs.map((c) => c.y1)), x2 = Math.max(...cs.map((c) => c.x2)), y2 = Math.max(...cs.map((c) => c.y2));
+  if (ids.length === 1) lista.push(...portasDoBloco(blocoPorId(ids[0])));
   if (!(ids.length === 1 && BLOCOS[blocoPorId(ids[0]).tipo].semGiro)) lista.push({ tipo: "giro", p: [(x1 + x2) / 2, y1 - 70 / cam.zoom], centro: centroDe(ids) });
   // ALÇAS SÓ NOS CANTOS (01/12, pedido do usuário: "tirar os quadrados internos de
   // controles; só quadrados nos cantos, igual Photoshop, para aumentar, e o de
@@ -1385,9 +1386,12 @@ function alcasAgora() {
         ...[[0, 0], [1, 0], [0, 1], [1, 1]].map((f) => ({ f, params: tudo.length ? tudo : [comp, larg].filter(Boolean), lado: false })),
       ];
       const centro = T.ponto([cx, cy]);
+      const portas = lista.filter((a) => a.tipo === "porta");
       for (const { f, params, lado } of pontos) {
         if (!params.length) continue;
         const q = [L.x1 + f[0] * (L.x2 - L.x1), L.y1 + f[1] * (L.y2 - L.y1)];
+        // (o quadradinho do meio do lado que cai em cima de um LARANJA não aparece: o laranja já faz)
+        if (lado && portas.some((a) => Math.hypot(a.p[0] - T.ponto(q)[0], a.p[1] - T.ponto(q)[1]) * cam.zoom < 26)) continue;
         const p = T.ponto(q), dx = p[0] - centro[0], dy = p[1] - centro[1], d = Math.hypot(dx, dy) || 1, c0 = def.params.find((x) => x.id === params[0]);
         lista.push({ tipo: "canto", lado, p, centro, f, dir: [dx / d, dy / d], dist0: d, bloco: b.id, params, param: params[0], rotulo: c0.rotulo, unidade: c0.unidade,
                      caixaLocal: L, T });
@@ -1419,7 +1423,81 @@ function retanguloToca(b, x1, y1, x2, y2) {
 // tudo (peças redondas: qualquer um); cantos = comp + larg. As outras peças não têm.
 const CANTOS = { comeco: { comp: "comprimento" }, comeco_reto: { comp: "comprimento" }, reta: { comp: "comprimento", larg: "corredor" }, curva: { tudo: ["raio"] }, funil: { comp: "comprimento" },
                  salao: { comp: "comprimento", larg: "largura" }, bifurcacao: { comp: "comprimento" }, roleta: { tudo: ["raio"] }, canhao: { comp: "distancia" },
-                 turbo_solto: { comp: "comprimento", larg: "largura" }, bumper: { tudo: ["raio"] }, caixa: { tudo: ["lado"] } };
+                 turbo_solto: { comp: "comprimento", larg: "largura" }, bumper: { tudo: ["raio"] }, caixa: { tudo: ["lado"] },
+                 funil3d: { tudo: ["raio"] } };   // (o FUNIL 3D com o tamanho da bacia: 03/12, pedido do usuário)
+// QUADRADOS LARANJA NA ENTRADA E NA SAÍDA (03/12, pedido do usuário: "em todos os
+// blocos que têm entrada e saída, quadrados LARANJA para mexer neles sem precisar
+// configurar nos controles. Você arrasta e ele vai praquele lugar — ou o mais
+// perto de acordo com os degraus"): o quadrado fica na conexão; arrastar procura,
+// entre os valores das barras dele (de degrau em degrau), o que põe a conexão mais
+// perto do mouse. SAÍDA: a entrada do bloco não sai do lugar (os encaixados
+// depois acompanham). ENTRADA: a saída fica parada e a entrada vai até o mouse —
+// se a entrada estiver encaixada, ela continua no lugar e o resto do bloco anda
+// (no Funil 3D: a bacia desliza para o lado). Só os blocos da lista; peça nova
+// que dá para virar a saída (ou a entrada) para outro canto = uma linha aqui.
+// (03/12, correção do usuário: "retas e curvas não teriam os quadrados laranja,
+// só blocos onde dá para girar a saída para outro canto" — só Roleta e Funil 3D)
+const PORTAS = {
+  roleta: { saida: ["saida"] }, funil3d: { entrada: ["mira"], saida: ["saida"] },
+};
+function entradaEncaixada(id) { return (analise && analise.ligacoes || []).some(([, b, , j]) => b === id && j === 0); }
+function portasDoBloco(b) {
+  const m = b && PORTAS[b.tipo], def = b && BLOCOS[b.tipo];
+  if (!m) return [];
+  const vale = (ids) => (ids || []).filter((id) => { const c = def.params.find((x) => x.id === id); return c && !c.fixo; });
+  const con = conexoesDoBloco(b), lista = [];
+  const comoRotulo = (qual, ids) => ({ param: ids[0], rotulo: qual === "entrada" ? "Entrada" : "Saída", unidade: "" });
+  // (o quadrado fica ~34 px PARA DENTRO do bloco: na própria conexão fica o X de
+  // soltar a junta, que tapava o laranja; "desvio" = do quadrado até a conexão,
+  // somado ao mouse no arrasto)
+  const dentro = (k, sinal) => { const d = (34 / cam.zoom) * sinal, p = [k.p[0] + Math.cos(k.t) * d, k.p[1] + Math.sin(k.t) * d]; return { p, desvio: [k.p[0] - p[0], k.p[1] - p[1]] }; };
+  const sai = vale(m.saida);
+  if (sai.length && con.saida) lista.push({ tipo: "porta", qual: "saida", ...dentro(con.saida, -1), bloco: b.id, params: sai, ...comoRotulo("saida", sai) });
+  const entra = vale(m.entrada);
+  if (entra.length && con.entrada && !(m.entradaSoLivre && entradaEncaixada(b.id))) lista.push({ tipo: "porta", qual: "entrada", ...dentro(con.entrada, 1), bloco: b.id, params: entra, ...comoRotulo("entrada", entra) });
+  return lista;
+}
+// os valores que uma barra pode ter (os degraus; sem degraus, de passo em passo)
+function valoresDaBarra(c) {
+  if (c.valores) return c.valores.slice();
+  if (c.degraus) { const n = Math.round((c.ultimo - c.inicio) / c.passo) + 1, l = []; for (let k = 1; k <= n; k++) l.push(valorDoDegrau(c, k)); return l; }
+  const l = []; for (let v = c.min; v <= c.max + 1e-9; v += c.passo) l.push(Number(v.toFixed(6))); return l;
+}
+// (no começo do arrasto) todas as combinações dos valores e onde fica a conexão
+// em cada uma, no jeito da peça (sem girar): {params, saida: {p, t}, entrada: {p, t}}
+function opcoesDaPorta(b, a) {
+  const def = BLOCOS[b.tipo], listas = a.params.map((id) => valoresDaBarra(def.params.find((x) => x.id === id)));
+  let combos = [{}];
+  a.params.forEach((id, i) => { combos = combos.flatMap((c) => listas[i].map((v) => ({ ...c, [id]: v }))); });
+  return combos.slice(0, 2000).map((n) => {
+    const g = geometriaDoBloco(b.tipo, parametrosDoBloco(b.tipo, { ...b.params, ...n }));
+    return { params: n, saida: g.saidas[0] || null, entrada: g.entradas[0] || null };
+  }).filter((o) => o.saida || o.entrada);
+}
+// arrastando um quadrado laranja: a combinação que leva a conexão mais perto do mouse
+function arrastarPorta(b, a, wx, wy, foto) {
+  if (!arraste.opcoesDaPorta) arraste.opcoesDaPorta = opcoesDaPorta(b, a);
+  const T0 = transformacao(foto), s0 = foto.saida0;   // (a saída de antes, no mundo: fica parada no arrasto da entrada)
+  let melhor = null, erro = Infinity;
+  for (const o of arraste.opcoesDaPorta) {
+    let p;
+    if (a.qual === "saida") { if (!o.saida) continue; p = T0.ponto(o.saida.p); }
+    else {
+      if (!o.entrada || !o.saida || !s0) continue;
+      // (a saída parada: o bloco gira e anda para ela ficar onde estava)
+      const ang = s0.t - o.saida.t, c = Math.cos(ang), s = Math.sin(ang);
+      const ox = s0.p[0] - (o.saida.p[0] * c - o.saida.p[1] * s), oy = s0.p[1] - (o.saida.p[0] * s + o.saida.p[1] * c);
+      p = [ox, oy]; o.lugar = { x: ox, y: oy, giro: (ang * 180) / Math.PI };
+    }
+    const e = Math.hypot(p[0] - wx, p[1] - wy);
+    if (e < erro - 1e-6) { erro = e; melhor = o; }
+  }
+  if (!melhor) return;
+  b.params = { ...parametrosDoBloco(b.tipo, { ...b.params, ...melhor.params }), giro: b.params.giro || 0 };
+  if (a.qual === "entrada" && !entradaEncaixada(b.id) && melhor.lugar) {
+    b.x = Math.round(melhor.lugar.x * 1000) / 1000; b.y = Math.round(melhor.lugar.y * 1000) / 1000; b.params.giro = normalizarGiro(melhor.lugar.giro);
+  }
+}
 // BOTÕES EMBAIXO DO BLOCO (regra do usuário, 28/11; começou na curva): as
 // opções de ligar/desligar, lado e sentido de cada bloco (BLOCOS[tipo].botoes
 // em blocos.js) aparecem como botões só com desenho, sem texto, embaixo do
@@ -2039,6 +2117,11 @@ tela.addEventListener("pointermove", (e) => {
       arraste.alvo = alvo;
       if (!(alvo && apontarLigacao(b, alvo.p, alvo.t))) { arraste.alvo = null; apontarLigacao(b, [wx, wy], null); }   // (alvo perto demais: não encaixa)
       manterEncaixes([b.id], arraste.encaixes);
+    } else if (a.tipo === "porta") {
+      const b = blocoPorId(a.bloco), foto = JSON.parse(arraste.fotos.get(a.bloco));
+      if (!foto.saida0) { const k = conexoesDoBloco(foto).saida; foto.saida0 = k ? { p: k.p, t: k.t } : null; arraste.fotos.set(a.bloco, JSON.stringify(foto)); }
+      arrastarPorta(b, a, wx + (a.desvio ? a.desvio[0] : 0), wy + (a.desvio ? a.desvio[1] : 0), foto);
+      manterEncaixes([b.id], arraste.encaixes);
     } else if (a.tipo === "canto") {
       // o CANTO: quanto o mouse se afastou do meio da peça (em relação a onde
       // começou) multiplica o tamanho; de degrau em degrau, dentro da barra
@@ -2416,7 +2499,7 @@ const ICONE_DO_PARAMETRO = {
   "Largura": "arrows-horizontal", "Largura da largada": "arrows-horizontal", "Largura do corredor": "road", "Largura no fim": "arrow-autofit-width",
   "Comprimento": "ruler", "Comprimento (parte larga)": "ruler", "Comprimento da ilha": "ruler-2", "Largura da ilha": "oval",
   "Raio": "border-radius", "Ângulo": "angle", "Pedras": "circles", "Giro": "rotate-clockwise",
-  "Tamanho": "resize", "Tamanho do tambor": "resize", "Direção da saída": "arrow-bear-right", "Velocidade das pás": "propeller",
+  "Tamanho": "resize", "Tamanho do tambor": "resize", "Tamanho da bacia": "resize", "Direção da saída": "arrow-bear-right", "Velocidade das pás": "propeller",
   "Distância das pás à parede": "spacing-horizontal", "Tamanho do vão": "space", "Por onde entra": "crosshair",
   "Força": "bolt", "Força da batida": "bolt", "Área dos pedaços": "radar", "Pinos no meio": "circle-dot", "Velocidade na saída": "gauge",
 };
@@ -2855,14 +2938,7 @@ function quadro(agora = performance.now()) {
     for (const q of analise.choques || []) if (marcados.has(q.a.bloco) || marcados.has(q.b.bloco)) desenharChoquePossivel(ctx, q, z);
     // ENCAIXE DUPLO no arrasto: o que falta na 2ª conexão (tracejado + medida) ou a reta ajustada
     if (arraste && arraste.tipo === "mover" && arraste.ima) desenharEncaixeDuplo(ctx, arraste.ima);
-    if (p.chegada) {
-      const [c1, c2, c3, c4] = p.chegada, l = Math.hypot(c3 - c1, c4 - c2), n = Math.max(2, Math.round(l / 16)), ux = (c3 - c1) / l, uy = (c4 - c2) / l, q = l / n;
-      for (let i = 0; i < n; i++) for (let j = 0; j < 2; j++) {
-        ctx.fillStyle = (i + j) % 2 ? "#111114" : "#f4f4f5";
-        const ox = c1 + ux * q * i - uy * q * (j - 1), oy = c2 + uy * q * i + ux * q * (j - 1);
-        ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox + ux * q, oy + uy * q); ctx.lineTo(ox + ux * q - uy * q, oy + uy * q + ux * q); ctx.lineTo(ox - uy * q, oy + ux * q); ctx.closePath(); ctx.fill();
-      }
-    }
+    if (p.chegada) desenharFaixasDaChegada(ctx, p.chegada, p.chegadaAtras);
     if (p.porteira) { ctx.strokeStyle = "#a78bfa"; ctx.lineWidth = Math.max(12, minimo * 2); ctx.beginPath(); ctx.moveTo(p.porteira[0], p.porteira[1]); ctx.lineTo(p.porteira[2], p.porteira[3]); ctx.stroke(); }
     // As conexões: soltas bem à vista (entrada verde, saída laranja, com a
     // direção); encaixadas, um pontinho
@@ -2927,6 +3003,11 @@ function quadro(agora = performance.now()) {
               ctx.fillStyle = "#ecfdf5"; ctx.beginPath(); ctx.arc(a.p[0], a.p[1], rp * 0.32, 0, Math.PI * 2); ctx.fill();
               const alvo = arraste && arraste.tipo === "alca" && arraste.alca.tipo === "ponta" ? arraste.alvo : null;
               if (alvo) { ctx.strokeStyle = "#34d399"; ctx.lineWidth = 3 / cam.zoom; ctx.beginPath(); ctx.arc(alvo.p[0], alvo.p[1], 28 / cam.zoom, 0, Math.PI * 2); ctx.stroke(); }
+            } else if (a.tipo === "porta") {
+              // LARANJA, um pouco maior que os do tamanho
+              const t2 = tam * 1.25;
+              ctx.fillStyle = "#fb923c"; ctx.strokeStyle = "#7c2d12"; ctx.lineWidth = 2.2 / cam.zoom;
+              ctx.fillRect(a.p[0] - t2, a.p[1] - t2, t2 * 2, t2 * 2); ctx.strokeRect(a.p[0] - t2, a.p[1] - t2, t2 * 2, t2 * 2);
             } else {
               ctx.fillStyle = a.tipo === "canto" ? "#ffffff" : a.tipo === "angulo" ? "#fbbf24" : a.param === "corredor" || a.param === "largura" ? "#ffffff" : "#a5f3fc";
               ctx.strokeStyle = "#6d28d9"; ctx.lineWidth = 2 / cam.zoom;

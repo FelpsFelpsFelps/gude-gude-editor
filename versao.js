@@ -13,4 +13,4 @@
 // aviso diz "Pista feita na vX (mais nova que esta): atualize o programa".
 // (Só muda o formato do código — FORMATO em codigo.js — se a regra mudar.)
 
-export const VERSAO_DO_JOGO = "2.0";   // (2.0: 02/12, LANÇAR pedido pelo usuário — PORTAL, APOCALIPSE, encontro de pistas, Começo: Reto, código curto (formatos 5/6), campo 32.000, tema NATAL; 1.95: 01/12, o usuário escolheu o número no LANÇAR — Funil com a saída virada, checkpoints do teste, Juntar caminhos na Junção; antes: 1.9)
+export const VERSAO_DO_JOGO = "2.5";   // (2.5: 03/12, o usuário escolheu o número no LANÇAR — código formato 8 (mais curto, sem "_": usa "."), Arco de volta, Final com 4 faixas, quadrados laranja, Funil 3D menor, Apocalipse na ordem, card do ganhador 1 s depois; 2.0: 02/12, LANÇAR pedido pelo usuário — PORTAL, APOCALIPSE, encontro de pistas, Começo: Reto, código curto (formatos 5/6), campo 32.000, tema NATAL; 1.95: 01/12, o usuário escolheu o número no LANÇAR — Funil com a saída virada, checkpoints do teste, Juntar caminhos na Junção; antes: 1.9)

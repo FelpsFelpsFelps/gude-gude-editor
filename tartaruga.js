@@ -15,13 +15,14 @@
 //
 // Coordenadas em px, y para baixo. A tartaruga começa virada para a direita.
 
-import { ESPESSURA, GARGALO, RAIO, gradeDaLargada } from "./fisica.js";
+import { ESPESSURA, GARGALO, NARIZ_DA_DIVISAO, RAIO, gradeDaLargada } from "./fisica.js";
 
 const rad = (g) => (g * Math.PI) / 180;
 // (02/12, pedido do usuário — "bem mais arredondadas", a versão C da prévia: 60 → 120)
 const RAIO_DO_CANTO = 120;
 const TRANSICAO = { fator: 4, minimo: 300, maximo: 2000 };   // (o S entre larguras diferentes; ver transicao)
 const CANTO_DA_LARGADA = 90;   // (os cantos da caixa da largada: [..., 90] em Tartaruga.largada)
+const RETA_DO_AJUSTE = 90;   // DIVISÃO colada: logo depois do nariz, o trecho em que os ramos colados se separam até a emenda (03/12)
 const RETA_COLADA = 220;   // DIVISÃO colada: o comprimento das duas saídas depois do nariz   // o filete padrão de um canto de parede (px)
 
 // ---------- Filete: troca cada canto por um arco ----------
@@ -606,8 +607,60 @@ export class Tartaruga {
     // (W: a largura do bloco; com transição, o funil sai da largura de quem
     // chega; "ponta": a reta antes, que agora faz parte do funil em S)
     const W = this.alvo ? this.alvo.W : this.W, g = 24;
-    this.funilS(ponta + Math.max(abertura, (W + g) * 1.1), 2 * W + g);
+    // COLADA (03/12, pedidos do usuário: "mais RETO o meio dele, mais junta a
+    // parede, para não ter aquele vão no meio. Juntando as 2 paredes (não virar
+    // 1 parede só)" e "as pistas dos cantos sigam a largura Padrão das retas e
+    // curvas, e não alargue por alargar"): os dois ramos têm a largura do
+    // corredor e andam COLADOS — as duas paredes de dentro encostadas (centro a
+    // ESPESSURA/2 do meio) —; logo depois do nariz (RETA_DO_AJUSTE px) cada ramo desliza
+    // (um "S" suave, sem mudar a largura) até a emenda de sempre (g/2 do meio):
+    // as saídas não saem do lugar e as pistas salvas continuam encaixando.
+    // O alargamento vai só até a largura dos dois ramos colados.
+    const J = colada ? ESPESSURA / 2 : g / 2;
+    this.funilS(ponta + Math.max(abertura, (W + g) * 1.1), 2 * W + 2 * J);
     const base = [...this.p], t0 = this.t, u = this.u, n = this.n;
+    const em = (s, l) => [base[0] + u[0] * s + n[0] * l, base[1] + u[1] * s + n[1] * l];
+    // o NARIZ: as duas paredes de dentro se juntam nele (pontudo quando colada)
+    const nariz = [base[0] - u[0] * 50, base[1] - u[1] * 50, colada ? 3 : 28];
+    // A FAIXA DO NARIZ (03/12, pedido do usuário: "quando ela vai bem no meio
+    // ela já escorrega mais para um dos lados, sem chegar com tudo e subir no
+    // meio da divisão"): um trecho na frente da ponta, no meio do alargamento,
+    // onde o chão empurra de leve para o lado em que a bolinha já está (ver
+    // NARIZ_DA_DIVISAO em fisica.js). Só força (meia largura do corredor, dentro do chão).
+    {
+      const pt = [nariz[0], nariz[1]], L = NARIZ_DA_DIVISAO.alcance, m = W * 0.5;
+      const atras = (s, l) => [pt[0] - u[0] * s + n[0] * l, pt[1] - u[1] * s + n[1] * l];
+      this.piso([atras(0, -m), atras(0, m), atras(L, m), atras(L, -m)], { tipo: "fixa", dir: [u[0], u[1]], soForca: true, nariz: { p: pt, u: [u[0], u[1]], n: [n[0], n[1]] } });
+    }
+    if (colada) {
+      const F = RETA_COLADA, T = RETA_DO_AJUSTE, G = g / 2, K = 8;
+      // o quanto a beira de dentro do ramo fica do meio, em cada ponto.
+      // COLADAS SÓ NO NARIZ (03/12, pedido do usuário: "só na junção EM SI ser
+      // junto, um pouco depois já divide mais"): o deslize até a emenda (g/2)
+      // é logo DEPOIS do nariz, nos primeiros RETA_DO_AJUSTE px; o resto segue
+      // separado até a saída (que não muda de lugar). Antes: coladas até perto do fim.
+      const meio = (s) => (s >= T ? G : J + ((G - J) * (1 - Math.cos((Math.PI * s) / T))) / 2);
+      const S = [...Array.from({ length: K + 1 }, (_, i) => (T * i) / K), F];
+      const dentro = {}, fora = {};
+      for (const l of [-1, 1]) {
+        dentro[l] = S.map((s) => em(s, l * meio(s)));
+        fora[l] = S.map((s) => em(s, l * (meio(s) + W)));
+        for (let i = 0; i < S.length - 1; i++) {
+          const a = em(S[i], l * (meio(S[i]) + W / 2)), b = em(S[i + 1], l * (meio(S[i + 1]) + W / 2)), d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+          this.piso([dentro[l][i], dentro[l][i + 1], fora[l][i + 1], fora[l][i]], { tipo: "fixa", dir: [(b[0] - a[0]) / d, (b[1] - a[1]) / d] });
+        }
+      }
+      // as de fora continuam as do alargamento; as de dentro, encostadas, se juntam no nariz
+      this.paredes.push(...linhas(filetar([...this.esq, ...fora[-1].slice(1)])), ...linhas(filetar([...this.dir, ...fora[1].slice(1)])));
+      this.paredes.push(...linhas(filetar([...dentro[-1].slice().reverse(), nariz, ...dentro[1]])));
+      this.caminho.push(...S.map((s) => em(s, -(meio(s) + W / 2))));
+      this.esq = []; this.dir = [];
+      this.saidasExtras.push({ p: em(F, G + W / 2), t: t0, W });
+      this.p = em(F, -(G + W / 2)); this.t = t0;
+      this.W = W;
+      return this;
+    }
+    // (as pistas salvas com os ramos abertos, "Em V"/"Paralelas": como antes)
     const ramo = (lado) => {
       const b = new Tartaruga(W);
       b.p = [base[0] + n[0] * lado * (W / 2 + g / 2), base[1] + n[1] * lado * (W / 2 + g / 2)];
@@ -621,15 +674,11 @@ export class Tartaruga {
     const R = Math.max(raio, W / 2 + 60);
     const volta = pontas === null ? 0 : Math.max(0, angulo - pontas);
     for (const [r, s] of [[E, -1], [D, 1]]) {
-      if (colada) { r.reta(RETA_COLADA); continue; }
       r.curva(R, angulo, s);
       if (afastamento > 0) r.reta(afastamento);
       if (volta > 0) r.curva(R, volta, -s);
       r.reta(80);
     }
-    // as paredes: as duas de fora continuam as do tronco; as de dentro se
-    // juntam no nariz (arredondado)
-    const nariz = [base[0] - u[0] * 50, base[1] - u[1] * 50, 28];
     this.paredes.push(...linhas(filetar(E.esq)), ...linhas(filetar(D.dir)));
     this.paredes.push(...linhas(filetar([...E.dir.slice().reverse(), nariz, ...D.esq])));
     for (const r of [E, D]) { this.zonas.push(...r.zonas); this.postes.push(...r.postes); }
@@ -868,6 +917,8 @@ export class Tartaruga {
     const ca = [a[0] - n[0] * 14, a[1] - n[1] * 14], cb = [b[0] + n[0] * 14, b[1] + n[1] * 14];
     this.postes.push([...ca, 18], [...cb, 18]);
     this.arco = { a: ca, b: cb };
+    // (03/12: a linha do Arco fica no FIM do chão — as faixas a mais vão para trás, em cima dele)
+    this.chegadaAtras = true;
     this.fecharBordas();
     return this;
   }
@@ -905,6 +956,7 @@ export class Tartaruga {
   pronta(nome) {
     this.fecharBordas();
     const xs = [], ys = [];
+    if (this.linhaDeChegada) { xs.push(this.linhaDeChegada[0], this.linhaDeChegada[2]); ys.push(this.linhaDeChegada[1], this.linhaDeChegada[3]); }
     for (const z of this.zonas) for (const [x, y] of z.poligono) { xs.push(x); ys.push(y); }
     for (const p of this.paredes) { xs.push(p[0], p[2]); ys.push(p[1], p[3]); }
     const caixa = { x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys) };
@@ -912,7 +964,7 @@ export class Tartaruga {
       nome, paredes: this.paredes, postes: this.postes, zonas: this.zonas, obstaculos: this.obstaculos, turbos: this.turbos,
       // (as zonas "soForca" só mudam a direção, ex. os ramos da ilha: não são piso)
       pisos: this.zonas.filter((z) => !z.soForca).map((z) => z.poligono),
-      largada: this.largadaArea, porteira: this.porteira, chegada: this.linhaDeChegada, caixa,
+      largada: this.largadaArea, porteira: this.porteira, chegada: this.linhaDeChegada, chegadaAtras: !!this.chegadaAtras, caixa,
       limites: { x1: caixa.x1 - 400, y1: caixa.y1 - 400, x2: caixa.x2 + 400, y2: caixa.y2 + 400 },
       caminho: this.caminho, blocos: this.blocos,
       rotores: this.rotores, canhoes: this.canhoes, funis: this.funis, bumpers: this.bumpers, caixas: this.caixas, arco: this.arco, saidasExtras: this.saidasExtras,

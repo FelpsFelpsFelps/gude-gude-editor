@@ -740,12 +740,33 @@ function recorteDaTela(d, vis) {
 // e embaixo das bolinhas (ex.: a parede da morte); opcional
 // zoom da câmera: a partir de "de" a textura do cenário aparece inteira; até "ate", só a cor
 export const CENARIO_LISO = { de: 0.45, ate: 0.25 };
+// LIBERAR (03/12, pedido do usuário: "liberar a memória quando fechar a pista,
+// para não ficar acumulando"): a pista trocou — os canvas DESTA pista
+// (ladrilhos, guardados, sombras, atlas, fotos, topos) viram 0 × 0 na hora:
+// a placa de vídeo devolve a memória já, sem esperar o navegador limpar.
+// As texturas do tema são de todas as pistas e ficam.
+export function liberarDesenho(d) {
+  if (!d || d.liberado) return;
+  d.liberado = true;
+  const zerar = (c) => { if (c && c.width !== undefined) { c.width = 0; c.height = 0; } };
+  for (const m of [d.ladrilhos, d.ladrilhosFixos]) if (m) { for (const t of m.values()) zerar(t.canvas); m.clear(); }
+  for (const l of [d.telasLivres, d.telasSaindo]) if (l) { for (const c of l) zerar(c); l.length = 0; }
+  for (const camada of [d.sombraDaPlataforma, d.sombrasDoPiso, d.sombraDeContato, d.atlas]) if (camada) zerar(camada.canvas);
+  if (d.fotos) { for (const f of d.fotos.values()) zerar(f && f.canvas); d.fotos.clear(); }
+  if (d.topos) { for (const c of d.topos.values()) zerar(c); d.topos.clear(); }
+}
 export function desenharQuadro(d, ctx, cam, w, h, dpr, sim, fracao, agora, antesDasBolinhas = null) {
   const { pista, visual: v, paleta: p, L } = d;
   // (só para medir o custo de cada parte: d.pular = Set de nomes; vazio = tudo)
   const pula = d.pular || NADA;
   const vx = -v.lateral, vy = -v.camera, alto = (h2) => [vx * h2, vy * h2];
   d.novosDoQuadro = NOVOS_POR_QUADRO; d.inicioDoQuadro = performance.now();   // (ver desenharLadrilhos)
+  // (as telas dos ladrilhos que saíram no quadro anterior podem ser reaproveitadas agora — ver ladrilho)
+  if (d.telasSaindo && d.telasSaindo.length) {
+    const livres = d.telasLivres || (d.telasLivres = []);
+    for (const c of d.telasSaindo) { if (livres.length < TELAS_LIVRES) livres.push(c); else { c.width = 0; c.height = 0; } }
+    d.telasSaindo.length = 0;
+  }
   // O cenário (o chão da sala, lá embaixo)
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   // (a cor média da textura: perto a textura cobre tudo; de longe é o chão liso)
@@ -1406,7 +1427,9 @@ function desenharPlataforma(d, ctx, zoom, pula, janela) {
   // FUNIL 3D: a bacia afundando, o buraco e a boca da saída
   if (pista.funis && pista.funis.length && !pula.has("piso")) desenharFunis(ctx, d, janela, alto);
   // A chegada (no piso)
-  if (pista.chegada && so === undefined && (!janela || perto(janela, ...pista.chegada))) desenharChegada(ctx, pista.chegada);
+  // (com folga de 80: as 4 faixas passam ~64 da linha; sem ela, de zoom perto a faixa
+  // sumia quando só a linha saía da tela — o usuário, 03/12)
+  if (pista.chegada && so === undefined && (!janela || perto(janela, ...pista.chegada, 80))) desenharFaixasDaChegada(ctx, pista.chegada, pista.chegadaAtras);
   // As laterais das paredes, das pedras e dos pinos (empilhadas: dá o volume)
   const passo = Math.max(1, 1.2 / Math.max(0.2, zoom) / Math.max(0.15, Math.hypot(vx, vy)));
   ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.lineWidth = v.larguraParede || ESPESSURA;
@@ -1438,22 +1461,36 @@ function desenharPlataforma(d, ctx, zoom, pula, janela) {
 // desenharLadrilhos). Depois de desenhar, se sobrar vez, adianta os vizinhos
 // (câmera seguindo uma bolinha).
 const LADRILHO = 512, BORDA = 4, MAXIMO_DE_LADRILHOS = 96, NOVOS_POR_QUADRO = 2, ESPERA_DO_ZOOM = 120, TEMPO_DOS_LADRILHOS = 8;
+// zoom mudando menos que isto (log2: 0,02 ≈ 1,4%) a cada ESPERA_DO_ZOOM ms = "parado" (ex.: a pista toda do modo visual)
+const ZOOM_DEVAGAR = 0.02;
+const TELAS_LIVRES = 8;   // (telas de ladrilho guardadas para reaproveitar; ver ladrilho)
 function ladrilho(d, k, i, j, dpr, fazer) {
-  const chave = `${k}|${i}|${j}`, m = d.ladrilhos;
+  const chave = `${k}|${i}|${j}`, m = d.ladrilhos, fixos = d.ladrilhosFixos;
+  // (os GUARDADOS da pista toda — ver guardarPistaToda — nunca saem pelo limite)
+  const fixo = fixos && fixos.get(chave);
+  if (fixo && !(fazer && fixo.velho)) return fixo;
+  // DESEMPENHO (03/12): a tela de um ladrilho que sai (limite) ou é refeito
+  // (velho) é REAPROVEITADA, limpa, no próximo — antes cada ladrilho novo
+  // criava uma tela de ~1 MB e o navegador parava para limpar as velhas.
+  // O desenho é o mesmo.
+  // (a que sai vai para `telasSaindo` e só é usada de novo no PRÓXIMO quadro:
+  // neste, ela ainda pode estar numa lista esperando ser copiada na tela)
+  const livres = d.telasLivres || (d.telasLivres = []), saindo = d.telasSaindo || (d.telasSaindo = []);
+  if (fixo) { fixos.delete(chave); saindo.push(fixo.canvas); }   // (velho, um bloco caiu: refeito como os outros)
   let t = m.get(chave);
   if (t && !(fazer && t.velho)) { m.delete(chave); m.set(chave, t); return t; }   // (o mais usado vai para o fim)
-  if (t) m.delete(chave);   // (velho e com vez: refeito agora)
+  if (t) { m.delete(chave); saindo.push(t.canvas); }   // (velho e com vez: refeito agora)
   if (!fazer) return null;
   const S = 2 ** k, W = LADRILHO / S;
-  const c = document.createElement("canvas");
-  c.width = c.height = LADRILHO + 2 * BORDA;
-  const g = c.getContext("2d");
+  let c = livres.pop(), g;
+  if (c && c.width === LADRILHO + 2 * BORDA) { g = c.getContext("2d"); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height); }
+  else { c = document.createElement("canvas"); c.width = c.height = LADRILHO + 2 * BORDA; g = c.getContext("2d"); }
   g.setTransform(S, 0, 0, S, BORDA - i * LADRILHO, BORDA - j * LADRILHO);
   const b = BORDA / S;
   desenharPlataforma(d, g, S / dpr, NADA, { x1: i * W - b, y1: j * W - b, x2: (i + 1) * W + b, y2: (j + 1) * W + b });
   t = { canvas: c, S, W, i, j };
   m.set(chave, t);
-  while (m.size > MAXIMO_DE_LADRILHOS) m.delete(m.keys().next().value);
+  while (m.size > MAXIMO_DE_LADRILHOS) { const k0 = m.keys().next().value, velho = m.get(k0); m.delete(k0); saindo.push(velho.canvas); }
   return t;
 }
 // ---------- QUEDA DE BLOCOS (02/12, pedido do usuário; corrida.js põe d.queda a cada quadro) ----------
@@ -1532,7 +1569,7 @@ function tirarBlocoDoDesenho(d, id, z, dpr, vis, comFoto) {
   if (!f) return;
   d.pressaDosLadrilhos = 12;   // (uns quadros com mais ladrilhos novos: a volta dele fica pronta logo)
   const v = d.visual, M = v.plataforma * 2 + v.parede * 2 + BEIRADA * 2 + ESPESSURA + 80, c = f.caixa;
-  for (const [chave, t] of d.ladrilhos) {
+  for (const [chave, t] of [...d.ladrilhos, ...(d.ladrilhosFixos || [])]) {
     // (com a BEIRADA do ladrilho: BORDA px da tela — de longe são centenas de px
     // da pista, e o vizinho guardava ali um pedaço do bloco: o "mini artifício")
     const e = BORDA / t.S, x1 = t.i * t.W - e, y1 = t.j * t.W - e, W2 = t.W + 2 * e;
@@ -1542,7 +1579,7 @@ function tirarBlocoDoDesenho(d, id, z, dpr, vis, comFoto) {
     // longe do zoom de agora saem; os perto ficam VELHOS e são refeitos antes de
     // precisar — ver o fim de desenharLadrilhos)
     if (x1 + W2 >= c.x1 - M && x1 <= c.x2 + M && y1 + W2 >= c.y1 - M && y1 <= c.y2 + M) {
-      if (d.nivelDosLadrilhos !== undefined && Math.abs(Math.log2(t.S) - d.nivelDosLadrilhos) > 2) d.ladrilhos.delete(chave);
+      if (!t.fixo && d.nivelDosLadrilhos !== undefined && Math.abs(Math.log2(t.S) - d.nivelDosLadrilhos) > 2) d.ladrilhos.delete(chave);
       else t.velho = true;
     }
   }
@@ -1564,13 +1601,47 @@ function tirarBlocoDoDesenho(d, id, z, dpr, vis, comFoto) {
   }
 }
 // a bolinha caiu porque o chão dela sumiu (QUEDA DE BLOCOS)? então cai por baixo de tudo
+// RÁPIDO (03/12, medido no APOCALIPSE de uma pista de 199 blocos: ~0,6 ms por
+// bolinha — cada uma conferia TODOS os blocos já caídos, peça por peça; um
+// bloco lotado caindo = ~300 bolinhas juntas = 179 ms num quadro). Agora uma
+// GRADE (CELULA_DOS_CAIDOS px) diz quais blocos caídos passam por cada
+// pedaço, e cada peça tem a caixa dela: a resposta é a MESMA, só mais rápida.
+const CELULA_DOS_CAIDOS = 256;
+function gradeDosCaidos(d, caidos) {
+  let g = d.gradeDosCaidos;
+  // (uma por corrida: o conjunto dos caídos é da física desta corrida)
+  if (!g || g.de !== caidos) g = d.gradeDosCaidos = { de: caidos, celulas: new Map(), feitos: new Set() };
+  if (g.feitos.size === caidos.size) return g;
+  for (const id of caidos) {
+    if (g.feitos.has(id)) continue;
+    g.feitos.add(id);
+    const f = formasDoBloco(d, id), c = f && f.caixa;
+    if (!c) continue;
+    for (let i = Math.floor(c.x1 / CELULA_DOS_CAIDOS); i <= Math.floor(c.x2 / CELULA_DOS_CAIDOS); i++)
+      for (let j = Math.floor(c.y1 / CELULA_DOS_CAIDOS); j <= Math.floor(c.y2 / CELULA_DOS_CAIDOS); j++) {
+        const chave = i * 65536 + j, lista = g.celulas.get(chave);
+        if (lista) lista.push(id); else g.celulas.set(chave, [id]);
+      }
+  }
+  return g;
+}
 function caiuComOBloco(d, q) {
   const caidos = d.queda && d.queda.caidos;
   if (!caidos || !caidos.size) return false;
-  for (const id of caidos) {
+  const lista = gradeDosCaidos(d, caidos).celulas.get(Math.floor(q.x / CELULA_DOS_CAIDOS) * 65536 + Math.floor(q.y / CELULA_DOS_CAIDOS));
+  if (!lista) return false;
+  for (const id of lista) {
     const f = formasDoBloco(d, id), c = f && f.caixa;
     if (!f || q.x < c.x1 || q.x > c.x2 || q.y < c.y1 || q.y > c.y2) continue;
-    for (const pol of f.pols) {
+    if (!f.caixasDasPecas) f.caixasDasPecas = f.pols.map((pol) => {
+      let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+      for (const [x, y] of pol) { x1 = Math.min(x1, x); y1 = Math.min(y1, y); x2 = Math.max(x2, x); y2 = Math.max(y2, y); }
+      return [x1, y1, x2, y2];
+    });
+    for (let n = 0; n < f.pols.length; n++) {
+      const cx = f.caixasDasPecas[n];
+      if (q.x < cx[0] || q.x > cx[2] || q.y < cx[1] || q.y > cx[3]) continue;
+      const pol = f.pols[n];
       let dentro = false;
       for (let i = 0, j = pol.length - 1; i < pol.length; j = i++) {
         const [xi, yi] = pol[i], [xj, yj] = pol[j];
@@ -1691,6 +1762,49 @@ function copiarLadrilho(ctx, t, z) {
   const e = Math.min(BORDA, t.S / z), u = e / t.S;
   ctx.drawImage(t.canvas, BORDA - e, BORDA - e, LADRILHO + 2 * e, LADRILHO + 2 * e, t.i * t.W - u, t.j * t.W - u, t.W + 2 * u, t.W + 2 * u);
 }
+// A PISTA TODA GUARDADA (03/12, pedido do usuário: no modo M, a troca para a
+// cena da pista toda travava 100–220 ms a cada ~17 s numa pista de 199 blocos —
+// os ladrilhos de longe custam 40–110 ms cada para pintar, eram feitos na hora
+// e jogados fora nas cenas de perto). Feita no CARREGANDO do lobby ("deixa
+// guardado no carregamento da pista"): os ladrilhos dos zooms de LONGE que o
+// modo M usa (`zooms` = z da tela, já × dpr: a pista toda, o 1,08× dela e o
+// zoom médio dos trechos) ficam em d.ladrilhosFixos, fora do limite. Um bloco
+// que cai deixa os dele velhos e eles são refeitos como os outros.
+// MAXIMO_GUARDADO: ~1 MB de placa de vídeo cada (03/12: a do usuário tem 16 GB);
+// passando, guarda os níveis de mais longe que couberem.
+// Devolve quantos guardou.
+export const MAXIMO_GUARDADO = 200;
+export function guardarPistaToda(d, zooms, dpr) {
+  const cp = d.caixaDaPlataforma, nivel = (zz) => Math.max(-7, Math.min(4, Math.ceil(Math.log2(zz) - 1e-6)));
+  const ks = zooms.map(nivel), niveis = [];
+  for (let k = Math.min(...ks); k <= Math.max(...ks); k++) niveis.push(k);
+  const chave = niveis.join(",");
+  if (d.niveisGuardados === chave) return d.ladrilhosFixos ? d.ladrilhosFixos.size : 0;
+  if (d.ladrilhosFixos) for (const t of d.ladrilhosFixos.values()) { t.canvas.width = 0; t.canvas.height = 0; }   // (tela mudou: os de antes saem)
+  d.niveisGuardados = chave;
+  d.ladrilhosFixos = new Map();
+  const lista = [];
+  for (const k of niveis) {   // (do mais longe ao mais perto; para no limite)
+    const W = LADRILHO / 2 ** k, deste = [];
+    for (let i = Math.floor(cp.x1 / W); i <= Math.floor(cp.x2 / W); i++)
+      for (let j = Math.floor(cp.y1 / W); j <= Math.floor(cp.y2 / W); j++) deste.push([k, i, j]);
+    if (lista.length + deste.length > MAXIMO_GUARDADO) break;
+    lista.push(...deste);
+  }
+  for (const [k, i, j] of lista) {
+    const t = ladrilho(d, k, i, j, dpr, true);
+    d.ladrilhos.delete(`${k}|${i}|${j}`);
+    t.fixo = true;
+    d.ladrilhosFixos.set(`${k}|${i}|${j}`, t);
+  }
+  // (o Chrome só pinta um canvas quando alguém usa ele: copiando todos para um
+  // canvas de 1 px e lendo esse 1 px, a pintura acontece AGORA, no carregando)
+  const um = document.createElement("canvas"); um.width = um.height = 1;
+  const g = um.getContext("2d");
+  for (const t of d.ladrilhosFixos.values()) g.drawImage(t.canvas, 0, 0, 1, 1);
+  g.getImageData(0, 0, 1, 1);
+  return d.ladrilhosFixos.size;
+}
 function desenharLadrilhos(d, ctx, z, dpr, vis) {
   const k = Math.max(-7, Math.min(4, Math.ceil(Math.log2(z) - 1e-6))), cp = d.caixaDaPlataforma;
   const faixa = (kk, f = 0) => {
@@ -1704,13 +1818,30 @@ function desenharLadrilhos(d, ctx, z, dpr, vis) {
   // prontos), só os de 2× menos detalhe; ESPERA_DO_ZOOM ms parado = faz.
   const agora = performance.now();
   d.nivelDosLadrilhos = k;
-  if (z !== d.zoomDosLadrilhos) { d.zoomDosLadrilhos = z; d.zoomMexeuEm = agora; }
+  // (03/12, relato do usuário: no modo visual (M) a cena da PISTA TODA ficava
+  // bem pixelada — ela aproxima devagarinho (1,08× em 5 s), o zoom mudava todo
+  // quadro e contava como "mexendo" a cena inteira. Agora só conta mudança
+  // RÁPIDA: mais que ZOOM_DEVAGAR (em "oitavas" = log2) desde a última marca;
+  // o zoom indo devagar move a marca sem dizer que mexeu)
+  const lz = Math.log2(z);
+  if (d.zoomDosLadrilhos === undefined) { d.zoomDosLadrilhos = lz; d.zoomMarcadoEm = agora; }
+  if (Math.abs(lz - d.zoomDosLadrilhos) > ZOOM_DEVAGAR) { d.zoomDosLadrilhos = lz; d.zoomMarcadoEm = d.zoomMexeuEm = agora; }
+  else if (agora - d.zoomMarcadoEm >= ESPERA_DO_ZOOM) { d.zoomDosLadrilhos = lz; d.zoomMarcadoEm = agora; }
   const mexendo = agora - (d.zoomMexeuEm || 0) < ESPERA_DO_ZOOM;
   // (02/12, medido com zoom indo e voltando enquanto os blocos caem: a cota era
   // de cada chamada e a pressa valia com o zoom mexendo — até ~200 ms num quadro.
   // Agora a cota é do quadro inteiro, a pressa só com o zoom parado e nenhum
   // ladrilho novo depois de TEMPO_DOS_LADRILHOS ms de desenho no quadro)
   let novos = d.novosDoQuadro ?? NOVOS_POR_QUADRO;
+  // (03/12, medido no APOCALIPSE de uma pista de 199 blocos: 1.653 ladrilhos
+  // refeitos em 25 s e quadros de 50–100 ms — cada um custa ~8–10 ms para a
+  // placa pintar, e o tempo do JS não vê isso. Com blocos caindo SEM PARAR, a
+  // pressa (+3 por quadro) e o adiantar os de outros zooms (lá embaixo) só
+  // gastam: o próximo bloco estraga de novo. No apocalipse: no máximo
+  // NOVOS_POR_QUADRO por quadro, só os da tela; o velho continua cobrindo e o
+  // buraco do bloco caído é desenhado por cima)
+  const apocalipse = !!d.queda;
+  if (apocalipse) d.pressaDosLadrilhos = 0;
   if (d.pressaDosLadrilhos > 0 && !mexendo && novos === NOVOS_POR_QUADRO) { d.pressaDosLadrilhos--; novos += 3; }
   if (d.inicioDoQuadro !== undefined && agora - d.inicioDoQuadro > TEMPO_DOS_LADRILHOS) novos = 0;
   const [i1, i2, j1, j2] = faixa(k), prontos = [], faltam = [], velhos = [];
@@ -1766,7 +1897,7 @@ function desenharLadrilhos(d, ctx, z, dpr, vis) {
   }
   // um VELHO de um nível perto (k-2 a k+1) refeito por quadro, com tempo sobrando:
   // ao dar zoom ele já está pronto sem o bloco que caiu (nada de piscada)
-  if (novos > 0 && performance.now() - (d.inicioDoQuadro ?? agora) < TEMPO_DOS_LADRILHOS / 2) {
+  if (!apocalipse && novos > 0 && performance.now() - (d.inicioDoQuadro ?? agora) < TEMPO_DOS_LADRILHOS / 2) {
     for (const t of d.ladrilhos.values()) {
       if (!t.velho) continue;
       const kk = Math.round(Math.log2(t.S));
@@ -2157,12 +2288,25 @@ function desenharArco(ctx, arco, d, alto) {
   ctx.fillStyle = css(p.paredeTopo);
   for (const [x, y] of [[ax, ay], [bx, by]]) { ctx.beginPath(); ctx.arc(x + ox, y + oy, 16, 0, Math.PI * 2); ctx.fill(); }
 }
-function desenharChegada(ctx, [x1, y1, x2, y2]) {
+// A LINHA DE CHEGADA: quadradinhos de ~16 px em FAIXAS. 4 FAIXAS (03/12, pedido
+// do usuário — eram 2: uma antes e uma depois da linha): a de antes + 3 para
+// DENTRO do bloco (depois da linha); os quadrados continuam do mesmo tamanho.
+// (o mesmo desenho no jogo, no editor e no teste do público)
+// atras = o FINAL: ARCO (a linha no fim do chão): as faixas a mais vão para TRÁS,
+// em cima do chão dele, em vez de ficarem penduradas depois da linha (o usuário, 03/12)
+export function desenharFaixasDaChegada(ctx, [x1, y1, x2, y2], atras = false) {
   const l = Math.hypot(x2 - x1, y2 - y1), n = Math.max(2, Math.round(l / 16)), ux = (x2 - x1) / l, uy = (y2 - y1) / l;
   const q = l / n, vx = -uy * q, vy = ux * q;
-  for (let i = 0; i < n; i++) for (let j = 0; j < 2; j++) {
-    ctx.fillStyle = (i + j) % 2 ? "#111114" : "#f4f4f5";
-    const ox = x1 + ux * q * i + vx * (j - 1), oy = y1 + uy * q * i + vy * (j - 1);
+  // (k = a faixa: −1 = logo depois da linha, 0 = logo antes; vx/vy aponta para trás)
+  // (no Arco as 4 ficam TODAS antes da linha, no chão: a que passava da ponta ficava
+  // por cima da lateral da plataforma no 3D e parecia uma 2ª faixa embaixo — o usuário, 03/12)
+  const faixas = atras ? [0, 1, 2, 3] : [-3, -2, -1, 0];
+  // (no Arco a do chão é mais ESCURA, a 80%: a faixa do alto, entre as colunas, se
+  // confundia com ela no 3D — sugestão do usuário, 03/12)
+  const claro = atras ? "rgba(140, 140, 150, 0.8)" : "#f4f4f5", escuro = atras ? "rgba(28, 28, 32, 0.8)" : "#111114";   // (4 faixas, as 2 novas para dentro do Final — 03/12)
+  for (let i = 0; i < n; i++) for (const k of faixas) {
+    ctx.fillStyle = (((i + k) % 2) + 2) % 2 ? claro : escuro;
+    const ox = x1 + ux * q * i + vx * k, oy = y1 + uy * q * i + vy * k;
     ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox + ux * q, oy + uy * q); ctx.lineTo(ox + ux * q + vx, oy + uy * q + vy); ctx.lineTo(ox + vx, oy + vy); ctx.closePath(); ctx.fill();
   }
 }

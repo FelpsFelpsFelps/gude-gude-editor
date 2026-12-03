@@ -57,8 +57,16 @@ const fixo = (c) => ({ ...c, fixo: true });
 export const CORREDOR_MAXIMO = 800;
 // O CAMPO do editor (02/12, pedido do usuário): a pista inteira cabe em 32.000 × 32.000 px
 export const TAMANHO_DO_CAMPO = 32000;
-const corredor = () => fixo(numero("corredor", "Largura do corredor", 80, CORREDOR_MAXIMO, 10, 160));
-const corredorComBarra = () => numero("corredor", "Largura do corredor", 80, CORREDOR_MAXIMO, 10, 160);
+// TAMANHO DE 1 BOLINHA (03/12, pedido do usuário: "Reta / curva / ligação do
+// tamanho 1 ser do tamanho de 1 bolinha só. Tamanho do funil poder ser menor"):
+// a Reta, a Curva, a Ligação e o Afunilado vão até CORREDOR_MINIMO (40 = parede
+// 10 + ~30 px livres: passa 1 bolinha, de 21). Os outros blocos continuam com
+// mínimo 80: encaixados depois de um corredor de 40, começam nele e alargam no
+// "S" da transição. O padrão (160) não muda. Pista com algo abaixo de 80 (ou
+// Afunilado abaixo de 60) sai no FORMATO 7 do código (ver codigo.js).
+export const CORREDOR_MINIMO = 40;
+const corredor = (minimo = 80) => fixo(numero("corredor", "Largura do corredor", minimo, CORREDOR_MAXIMO, 10, 160));
+const corredorComBarra = () => numero("corredor", "Largura do corredor", CORREDOR_MINIMO, CORREDOR_MAXIMO, 10, 160);
 // TAMANHO FIXO (pedido do usuário, 28/11: "o próximo bloco inteiro escalonar
 // pelo corredor anterior ficou ruim, as coisas saem do controle"): os blocos
 // com forma própria (salões, Divisão/Junção, ROLETA, CANHÃO) têm SEMPRE o
@@ -204,7 +212,7 @@ export const BLOCOS = {
   funil: {
     nome: "Afunilado", grupo: "Pista", icone: "filter",   // (era "Funil": o nome ficou para o Funil 3D — pedido do usuário, 30/11)
     descricao: "Muda a largura do corredor aos poucos (afina ou alarga).",
-    params: [numero("comprimento", "Comprimento", 60, 2000, 10, 300), corredor(), numero("largura", "Largura no fim", 60, 600, 10, 100)],
+    params: [numero("comprimento", "Comprimento", 60, 2000, 10, 300), corredor(CORREDOR_MINIMO), numero("largura", "Largura no fim", CORREDOR_MINIMO, 600, 10, 100)],
     aplicar(t, p) { t.reta(PONTA); t.funil(p.comprimento, p.largura); t.reta(PONTA); },
     alcas: (p) => [linear("comprimento", [PONTA + p.comprimento, 0], [1, 0]),
                    linear("largura", [PONTA + p.comprimento, p.largura / 2], [0, 1], 2), linear("largura", [PONTA + p.comprimento, -p.largura / 2], [0, -1], 2),
@@ -269,8 +277,9 @@ export const BLOCOS = {
                    ...lados("corredor", PONTA / 2, p.corredor)]; },
   },
   arco: {
-    // (02/12, pedido do usuário: fora da biblioteca — as pistas e códigos que já o usam continuam abrindo)
-    nome: "Final: Arco", grupo: "Base", icone: "circle-dashed-check", unico: "final", final: true, oculto: true,
+    // (02/12 ficou fora da biblioteca; 03/12, pedido do usuário: "devolver o Final Arco como
+    // Final separado" — de volta à biblioteca, igual ao de antes: chão curto, a linha e as 2 colunas)
+    nome: "Final: Arco", grupo: "Base", icone: "circle-dashed-check", unico: "final", final: true,
     descricao: "A chegada num arco: duas colunas e a linha entre elas; chega quem passa por baixo.",
     params: [corredor()],
     aplicar(t) { t.arcoDeChegada(); },
@@ -333,7 +342,7 @@ export const BLOCOS = {
     descricao: "Uma bacia que afunda até um buraco no meio. Entrando pelo meio, a bolinha desce direto; entrando de lado, ela fica girando até cair. Sai por um cano por baixo, logo depois da bacia.",
     // PINOS NO MEIO (01/12, pedido do usuário): 0 a 3 pinos num círculo em volta
     // do buraco (não no buraco); 0 = o Funil de sempre
-    params: [numero("mira", "Por onde entra", -100, 100, 25, 100, "%"), fixo(numero("raio", "Tamanho da bacia", 600, 600, 50, 600)), corredor(),
+    params: [numero("mira", "Por onde entra", -100, 100, 25, 100, "%"), numero("raio", "Tamanho da bacia", 300, 600, 50, 600), corredor(),
              numero("pinos", "Pinos no meio", 0, 3, 1, 0),
              // DIREÇÃO DA SAÍDA (01/12, pedido do usuário: "alterar a saída do Funil, parecido
              // com a Roleta"): a caixa da saída em volta da bacia, de 45 em 45°; 0 = reto
@@ -348,7 +357,7 @@ export const BLOCOS = {
     nome: "Ligação", grupo: "Pista", icone: "vector-spline",
     descricao: "Um trecho em curva que liga a ponta de agora a qualquer outra: arraste a ponta dele até onde quiser.",
     params: [fixo(numero("fim_x", "Fim (para a frente)", -3000, 3000, 1, 500)), fixo(numero("fim_y", "Fim (para o lado)", -3000, 3000, 1, 0)),
-             fixo(numero("fim_giro", "Giro do fim", -180, 180, 1, 0, "°")), corredor()],
+             fixo(numero("fim_giro", "Giro do fim", -180, 180, 1, 0, "°")), corredor(CORREDOR_MINIMO)],
     aplicar(t, p) { t.ligacao(p.fim_x, p.fim_y, p.fim_giro); },
     alcas: () => [],
   },
@@ -443,18 +452,22 @@ function alcasDaDivisao(p, g) {
 // 12 degraus com os valores escritos — 100 (o fim padrão do Afunilado), 160 (o
 // corredor de sempre e dos blocos de tamanho fixo), 260 (a saída padrão do
 // salão) e 800 (o Começo: Reto). Todos são múltiplos de 10 (o passo da barra).
-export const LARGURAS_DO_CORREDOR = [80, 100, 160, 200, 260, 320, 400, 480, 560, 640, 720, 800];
+// (03/12: o degrau 1 é o de 1 bolinha, 40 — os outros 12 continuam os mesmos)
+export const LARGURAS_DO_CORREDOR = [40, 80, 100, 160, 200, 260, 320, 400, 480, 560, 640, 720, 800];
+// O fim do Afunilado: os degraus de sempre (60, 100, ... 580, de 40 em 40) com o
+// de 1 bolinha (40) na frente (03/12)
+const LARGURAS_DO_FUNIL = [40, ...Array.from({ length: 14 }, (_, i) => 60 + 40 * i)];
 const DEGRAUS = {
   comeco: { largura: [80], corredor: [40], comprimento: [100] },
   comeco_reto: { comprimento: [100] },
   reta: { comprimento: [340], corredor: { valores: LARGURAS_DO_CORREDOR } },
   curva: { raio: [90], corredor: { valores: LARGURAS_DO_CORREDOR } },
-  funil: { comprimento: [120], largura: [40] },
+  funil: { comprimento: [120], largura: { valores: LARGURAS_DO_FUNIL } },
   salao: { largura: [130], comprimento: [180] },
   bifurcacao: { comprimento: [200], ilha: [40] },
   roleta: { raio: [70], voltas: [50], folga: [0.2] },
   canhao: { distancia: [100] },
-  funil3d: { mira: [25] },
+  funil3d: { mira: [25], raio: [100] },   // (TAMANHO DA BACIA, 03/12, pedido do usuário: "o Funil 3D menor" — 300, 400, 500, 600; o 600 de sempre é o padrão)
   turbo_solto: { comprimento: [160], largura: [60, 68], forca: [4] },
   bumper: { raio: [10], forca: [2] },
   caixa: { lado: [10] },
@@ -576,6 +589,7 @@ function inverter(d) {
     if (z.centro) n.centro = mapa(z.centro);
     if (z.alvo) n.alvo = mapa(z.alvo);
     if (z.sentido) n.sentido = -z.sentido;
+    delete n.nariz;   // (03/12: a Junção não tem a faixa do nariz — lá as bolinhas saem pelo lado do nariz)
     return n;
   });
   const g = {
@@ -709,6 +723,7 @@ export function montarPista(definicao, { quantas = 1000, lados = true, campo = 0
       if (z.dir) zona.dir = D(z.dir);
       if (z.centro) zona.centro = P(z.centro);
       if (z.alvo) zona.alvo = P(z.alvo);
+      if (z.nariz) zona.nariz = { p: P(z.nariz.p), u: D(z.nariz.u), n: D(z.nariz.n) };   // (03/12: a faixa do nariz da Divisão)
       pista.zonas.push(zona);
       formas.push(zona.poligono);
     }
@@ -731,7 +746,7 @@ export function montarPista(definicao, { quantas = 1000, lados = true, campo = 0
     for (const f of g.funis || []) pista.funis.push({ ...f, bloco: b.id, centro: P(f.centro), boca: P(f.boca), dir: D(f.dir), pinos: (f.pinos || []).map(([x, y, r]) => [...P([x, y]), r]) });
     if (g.arco) pista.arco = { a: P(g.arco.a), b: P(g.arco.b) };
     // PORTAL: o Azul (o portão) e o Rosa (no ar); a ligação vem depois de todos
-    if (g.portal) { const p = parametrosDoBloco(b.tipo, b.params); pista.portais.push({ bloco: b.id, numero: p.numero, canal: p.canal, linha: [...P(g.portal.linha.slice(0, 2)), ...P(g.portal.linha.slice(2))], centro: P(g.portal.centro), dir: D(g.portal.dir), W: g.portal.W, saida: -1 }); }
+    if (g.portal) { const p = parametrosDoBloco(b.tipo, b.params); pista.portais.push({ bloco: b.id, numero: p.numero, canal: p.canal, linha: [...P(g.portal.linha.slice(0, 2)), ...P(g.portal.linha.slice(2))], centro: P(g.portal.centro), dir: D(g.portal.dir), W: g.portal.W, fundo: PORTAL.fundo, saida: -1 }); }
     for (const s of g.saidasDePortal || []) { const p = parametrosDoBloco(b.tipo, b.params); pista.saidasDePortal.push({ bloco: b.id, canal: p.canal, velocidade: p.velocidade / 100, centro: P(s.centro), dir: D(s.dir), W: LARGURA_DA_SAIDA_DE_PORTAL, azuis: [], altura: PORTAL.altura, tunel: PORTAL.tunel, quedaPassos: PORTAL.quedaPassos }); formas.push(contornoDaSaidaDePortal(pista.saidasDePortal.at(-1))); }
     if (ehComeco(b.tipo)) {
       // A largada: a caixa local (a grade das bolinhas) + o giro e o lugar
@@ -741,7 +756,7 @@ export function montarPista(definicao, { quantas = 1000, lados = true, campo = 0
       pista.vistaDaLargada = { x1: Math.min(...cantos.map((c) => c[0])), y1: Math.min(...cantos.map((c) => c[1])), x2: Math.max(...cantos.map((c) => c[0])), y2: Math.max(...cantos.map((c) => c[1])) };
       formas.push(cantos);
     }
-    if (BLOCOS[b.tipo].final) pista.chegada = [...P(g.chegada.slice(0, 2)), ...P(g.chegada.slice(2))];
+    if (BLOCOS[b.tipo].final) { pista.chegada = [...P(g.chegada.slice(0, 2)), ...P(g.chegada.slice(2))]; pista.chegadaAtras = !!g.chegadaAtras; }
     const c = conexoes.get(b.id) || conexoesDoBloco(b, quantas);
     const registro = { id: b.id, tipo: b.tipo, zonas: [z0, pista.zonas.length], formas, caixa: caixaDe(formas.flat()),
                        entradas: c.entradas, saidas: c.saidas, entrada: c.entrada, saida: c.saida, caminho: g.caminho.map(P),
@@ -840,7 +855,8 @@ export function montarPista(definicao, { quantas = 1000, lados = true, campo = 0
 // Só as peças de PISTA abrem (as especiais — Começo, Final, Arco, Roleta,
 // Canhão, Funil 3D — ficam com as paredes delas; dentro de uma delas continua
 // sendo "um dentro do outro").
-export const BLOCOS_DO_ENCONTRO = new Set(["reta", "curva", "zigue", "funil", "salao", "bifurcacao", "divisao", "juncao", "ligacao", "turbo"]);
+// (03/12, pedido do usuário: "retas/curvas/ligações grudadas no Final abram por trás ou do lado dele": o Final também)
+export const BLOCOS_DO_ENCONTRO = new Set(["reta", "curva", "zigue", "funil", "salao", "bifurcacao", "divisao", "juncao", "ligacao", "turbo", "final", "arco"]);
 const MARGEM_DO_ENCONTRO = 10;
 const CELULA_DO_ENCONTRO = 400;
 function abrirEncontros(pista) {
@@ -1023,11 +1039,46 @@ function formasSeTocam(pista, a, b) {
   for (let i = a.zonas[0]; i < a.zonas[1]; i++) for (let j = b.zonas[0]; j < b.zonas[1]; j++) {
     if (pista.zonas[i].soForca || pista.zonas[j].soForca) continue;
     const p = meio(pista.zonas[i].poligono), q = meio(pista.zonas[j].poligono);
-    if (p.some(([x, y]) => dentroDoPoligono(x, y, q)) || q.some(([x, y]) => dentroDoPoligono(x, y, p))) return true;
+    let toca = p.some(([x, y]) => dentroDoPoligono(x, y, q)) || q.some(([x, y]) => dentroDoPoligono(x, y, p));
     // (um atravessando o outro, sem ponta dentro: as bordas se cruzam)
-    for (let k = 0; k < p.length; k++) for (let m = 0; m < q.length; m++) if (cruza(p[k], p[(k + 1) % p.length], q[m], q[(m + 1) % q.length])) return true;
+    for (let k = 0; !toca && k < p.length; k++) for (let m = 0; !toca && m < q.length; m++) if (cruza(p[k], p[(k + 1) % p.length], q[m], q[(m + 1) % q.length])) toca = true;
+    // FOLGA FIXA (03/12, decisão do usuário): os 6% acima dão pouca folga a
+    // pedaço de chão pequeno (a Divisão nova tem o chão em ~20 pedaços: 52 px
+    // de largura = 1,5 px de folga) e um código da 2.0 com 4 px de encosto
+    // deixava de abrir. Só é erro se um entra MAIS de FOLGA_DO_ENCOSTO no
+    // outro (medido no polígono inteiro, sem encolher). Só tira erro, nunca põe.
+    if (toca && fundoDoEncontro(pista.zonas[i].poligono, pista.zonas[j].poligono) > FOLGA_DO_ENCOSTO) return true;
   }
   return false;
+}
+// Quanto dois pedaços de chão entram um no outro, em px (eixos separadores, no
+// contorno convexo de cada um: se der para separar empurrando menos que isso
+// por algum lado, é encosto, não "um dentro do outro").
+export const FOLGA_DO_ENCOSTO = 10;
+function contornoConvexo(pontos) {
+  const p = pontos.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (p.length < 3) return p;
+  const giro = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const baixo = [], cima = [];
+  for (const v of p) { while (baixo.length >= 2 && giro(baixo[baixo.length - 2], baixo[baixo.length - 1], v) <= 0) baixo.pop(); baixo.push(v); }
+  for (let k = p.length - 1; k >= 0; k--) { const v = p[k]; while (cima.length >= 2 && giro(cima[cima.length - 2], cima[cima.length - 1], v) <= 0) cima.pop(); cima.push(v); }
+  return baixo.slice(0, -1).concat(cima.slice(0, -1));
+}
+function fundoDoEncontro(pp, qq) {
+  const p = contornoConvexo(pp), q = contornoConvexo(qq);
+  let menor = Infinity;
+  for (const poli of [p, q]) for (let k = 0; k < poli.length; k++) {
+    const a = poli[k], b = poli[(k + 1) % poli.length], ex = b[0] - a[0], ey = b[1] - a[1], n = Math.hypot(ex, ey);
+    if (!n) continue;
+    const nx = -ey / n, ny = ex / n;
+    let p1 = Infinity, p2 = -Infinity, q1 = Infinity, q2 = -Infinity;
+    for (const [x, y] of p) { const t = x * nx + y * ny; if (t < p1) p1 = t; if (t > p2) p2 = t; }
+    for (const [x, y] of q) { const t = x * nx + y * ny; if (t < q1) q1 = t; if (t > q2) q2 = t; }
+    const sobra = Math.min(p2, q2) - Math.max(p1, q1);
+    if (sobra < menor) menor = sobra;
+    if (menor <= 0) return 0;
+  }
+  return menor;
 }
 
 // ---------- As pistas OFICIAIS de cima (as de teste da corrida nova) ----------

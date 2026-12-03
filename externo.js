@@ -24,7 +24,7 @@ import { ErroDeCodigo, TAMANHO_DO_AUTOR, TAMANHO_DO_NOME, codificar, lerPista, l
 import { VERSAO_DO_JOGO } from "./versao.js";
 import { distanciaNoCaminho, montarPista, podeTestar } from "./blocos.js";
 import { PASSO, RAIO, alturaDoQuique, alturaNoAr, criarSimulacao, largar, liberar, lugaresNoCheckpoint, passo } from "./fisica.js";
-import { VISUAL_PADRAO, criarDesenho, desenharBandeira, desenharFunilSimples, desenharPortaisSimples, desenharQuadro, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
+import { VISUAL_PADRAO, criarDesenho, desenharBandeira, desenharFaixasDaChegada, desenharFunilSimples, desenharPortaisSimples, desenharQuadro, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
 import { CORES } from "./bolinhas.js";
 // (a física — Rapier, ~1,5 MB — só é baixada ao abrir o TESTE: o site abre mais rápido)
 let RAPIER = null;
@@ -58,7 +58,7 @@ function mostrarInicio(caixa, { nova, abrir }) {
   abrirB.addEventListener("click", () => {
     erro.textContent = "";
     try {
-      const { pista } = lerPista(campo.value);
+      const { pista } = lerPista(campo.value, { paraEditar: true });   // (03/12: maior que o campo abre; ajeitar para gerar o código)
       abrir(pista);
     } catch (e) {
       erro.textContent = e instanceof ErroDeCodigo ? e.message : "Esse código não abriu.";
@@ -172,6 +172,7 @@ function aoTestar(def, aoVoltar) {
   $("teste-externo").hidden = false;
   $("teste-nome").textContent = `TESTE · ${def.nome || "Pista sem nome"}`;
   ajustarTela();
+  posicionarAvisosDoTeste();
   verPistaToda();
   recomecar();
   return null;
@@ -265,17 +266,18 @@ function mostrarAviso3d() {
   const aviso = $("teste-aviso-3d");
   aviso.style.top = ($("teste-barra").getBoundingClientRect().bottom + 10) + "px";   // (logo abaixo da barra, que no celular tem 2 linhas)
   aviso.hidden = false;
+  posicionarAvisosDoTeste();
   clearTimeout(tempoDoAviso3d);
   tempoDoAviso3d = setTimeout(esconderAviso3d, 30000);
 }
-function esconderAviso3d() { clearTimeout(tempoDoAviso3d); $("teste-aviso-3d").hidden = true; }
+function esconderAviso3d() { clearTimeout(tempoDoAviso3d); $("teste-aviso-3d").hidden = true; posicionarAvisosDoTeste(); }
 $("teste-aviso-fechar").addEventListener("click", esconderAviso3d);
 // a câmera: arrastar move, a rodinha aproxima, V mostra a pista toda
 function ajustarTela() {
   const dpr = Math.min(2, window.devicePixelRatio || 1);   // (no máximo 2x: desempenho no celular)
   tela.width = Math.max(1, Math.round(innerWidth * dpr)); tela.height = Math.max(1, Math.round(innerHeight * dpr));
 }
-window.addEventListener("resize", () => { if (!$("teste-externo").hidden) ajustarTela(); });
+window.addEventListener("resize", () => { if (!$("teste-externo").hidden) { ajustarTela(); posicionarAvisosDoTeste(); } });
 // (o ZOOM tem um limite para longe: metade do que mostra a pista toda — antes dava
 // para afastar sem fim e a pista sumia; pedido do usuário, 30/11)
 function zoomDaPistaToda() {
@@ -344,8 +346,24 @@ function pausarTeste(valor = !teste.pausado) {
   b.classList.toggle("ligado", valor);
   b.querySelector("i").className = "ti " + (valor ? "ti-player-play" : "ti-player-pause");
   b.querySelector(".texto").textContent = valor ? "Resumir" : "Pausar";
+  $("teste-pausada").hidden = !valor;
+  posicionarAvisosDoTeste();
 }
-function lentaNoTeste(valor = !teste.lenta) { teste.lenta = valor; document.querySelector('[data-teste="lenta"]').classList.toggle("ligado", valor); }
+function lentaNoTeste(valor = !teste.lenta) {
+  teste.lenta = valor;
+  document.querySelector('[data-teste="lenta"]').classList.toggle("ligado", valor);
+  $("teste-lenta").hidden = !valor;
+  posicionarAvisosDoTeste();
+}
+// Os símbolos da pausa e da câmera lenta EM CIMA, como na corrida (03/12,
+// pedido do usuário): logo abaixo da barra (no celular ela tem mais linhas)
+// e, com o aviso do 3D aberto, abaixo dele
+function posicionarAvisosDoTeste() {
+  let embaixo = $("teste-barra").getBoundingClientRect().bottom;
+  const aviso = $("teste-aviso-3d");
+  if (!aviso.hidden) embaixo = Math.max(embaixo, aviso.getBoundingClientRect().bottom);
+  $("teste-avisos").style.top = (embaixo + 10) + "px";
+}
 $("botao-gaveta").addEventListener("click", () => { $("controles").hidden = !$("controles").hidden; });
 document.querySelector('[data-teste="pausar"]').addEventListener("click", () => pausarTeste());
 document.querySelector('[data-teste="lenta"]').addEventListener("click", () => lentaNoTeste());
@@ -497,14 +515,7 @@ function desenharSimples(sim, fracao, dpr, agora) {
     ctx.fillStyle = css(paleta.paredeTopo);
     for (const [x, y] of [p.arco.a, p.arco.b]) { ctx.beginPath(); ctx.arc(x, y, 16, 0, Math.PI * 2); ctx.fill(); }
   }
-  if (p.chegada) {
-    const [c1, c2, c3, c4] = p.chegada, l = Math.hypot(c3 - c1, c4 - c2), n = Math.max(2, Math.round(l / 16)), ux = (c3 - c1) / l, uy = (c4 - c2) / l, q = l / n;
-    for (let i = 0; i < n; i++) for (let j = 0; j < 2; j++) {
-      ctx.fillStyle = (i + j) % 2 ? "#111114" : "#f4f4f5";
-      const ox = c1 + ux * q * i - uy * q * (j - 1), oy = c2 + uy * q * i + ux * q * (j - 1);
-      ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox + ux * q, oy + uy * q); ctx.lineTo(ox + ux * q - uy * q, oy + uy * q + ux * q); ctx.lineTo(ox - uy * q, oy + ux * q); ctx.closePath(); ctx.fill();
-    }
-  }
+  if (p.chegada) desenharFaixasDaChegada(ctx, p.chegada, p.chegadaAtras);
   if (sim.porteira && p.porteira) { ctx.strokeStyle = "#a78bfa"; ctx.lineWidth = 12; ctx.beginPath(); ctx.moveTo(p.porteira[0], p.porteira[1]); ctx.lineTo(p.porteira[2], p.porteira[3]); ctx.stroke(); }
   // as bolinhas (só a cor de cada uma); as do CANHÃO, no ar, por cima de
   // tudo, um pouco maiores e com a sombra no chão
