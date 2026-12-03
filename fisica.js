@@ -1059,6 +1059,12 @@ function atravessarPortal(sim, b, a, s) {
 // EXATAMENTE como antes (o Rapier dá conta). Só depende da pista e do passo.
 export const PAS_RAPIDAS = { ligado: true, fracao: 0.5 };
 function varrerPasRapidas(sim) {
+  const bolinhas = sim.bolinhas;
+  let posicoes = sim.posicoesNasPas, primeira = true;
+  if (!posicoes || posicoes.length < bolinhas.length * 2) posicoes = sim.posicoesNasPas = new Float64Array(bolinhas.length * 2);
+  // (03/12) Na pista de estresse das roletas com mil bolinhas, 50,2 → 10,9
+  // ms por passo. Cada roleta só muda a posição da bolinha que acerta. Se
+  // acertou, marca NaN para a próxima ler a posição arredondada no Rapier.
   for (const r of sim.rotores) {
     if (r.caiu) continue;
     const giro = r.angulo - r.anterior, D = Math.abs(giro);
@@ -1066,9 +1072,20 @@ function varrerPasRapidas(sim) {
     const dMin = Math.max(r.cubo, (RAIO * PAS_RAPIDAS.fracao) / D), dMax = r.braco + RAIO;
     if (dMin >= dMax) continue;
     const s = giro > 0 ? 1 : -1, [cx, cy] = r.centro, entre = (Math.PI * 2) / r.pas, w = Math.abs(r.omega);
-    for (const b of sim.bolinhas) {
+    // (03/12) Longe da caixa da roleta, a distância já passou do alcance
+    // da pá. Deixa uma folga e mantém o hypot para a conta que vale.
+    const caixa = dMax + Math.abs(dMax) * (2 * Number.EPSILON);
+    for (let i = 0; i < bolinhas.length; i++) {
+      const b = bolinhas[i];
       if (!b.viva || b.voo || b.tubo || !b.corpo) continue;
-      const p = b.corpo.translation(), dx = p.x * ESCALA - cx, dy = p.y * ESCALA - cy, dist = Math.hypot(dx, dy);
+      const k = i * 2;
+      if (primeira || Number.isNaN(posicoes[k])) {
+        const p = b.corpo.translation();
+        posicoes[k] = p.x * ESCALA; posicoes[k + 1] = p.y * ESCALA;
+      }
+      const dx = posicoes[k] - cx, dy = posicoes[k + 1] - cy;
+      if (Math.abs(dx) > caixa || Math.abs(dy) > caixa) continue;
+      const dist = Math.hypot(dx, dy);
       if (dist < dMin || dist > dMax) continue;
       const folga = (RAIO + r.espessura / 2) / dist, alfa = Math.atan2(dy, dx);
       // quanto a bolinha está À FRENTE da pá de trás dela, no sentido do giro (0..entre)
@@ -1080,10 +1097,12 @@ function varrerPasRapidas(sim) {
       else continue;
       const a2 = alfa + s * desloca, ca = Math.cos(a2), sa = Math.sin(a2);
       b.corpo.setTranslation({ x: m(cx + ca * dist), y: m(cy + sa * dist) }, true);
+      posicoes[k] = NaN;
       const v = b.corpo.linvel(), tx = -sa * s, ty = ca * s;
       const radial = v.x * ca + v.y * sa, lado = Math.max(v.x * tx + v.y * ty, m(w * dist));
       b.corpo.setLinvel({ x: ca * radial + tx * lado, y: sa * radial + ty * lado }, true);
     }
+    primeira = false;
   }
 }
 // ---------- PULO DA PAREDE (30/11, ideia e números do usuário) ----------
