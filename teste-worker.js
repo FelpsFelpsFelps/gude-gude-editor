@@ -1,11 +1,11 @@
 // TESTE no worker (03/12): o Rapier e o passo de verdade moram aqui. A página
 // manda quanto tempo cabe no quadro e recebe só o que dá para desenhar.
-import { assinatura, criarSimulacao, DURACAO_DO_QUIQUE, largar, liberar, passo } from "./fisica.js";
+import { assinatura, criarSimulacao, derrubarBlocos, DURACAO_DO_QUIQUE, largar, liberar, passo } from "./fisica.js";
 
 let sim, pista, rapierPronto, pedido;
 const enviados = { chegaram: 0, sairam: 0, quedas: 0, mortes: 0 };
 
-function retrato(dados, primeiro = false) {
+function retrato(dados, primeiro = false, cortou = false) {
   const tamanho = 7 * sim.bolinhas.length + 2 * sim.rotores.length + sim.caixas.length + sim.bumpers.length;
   const numeros = dados?.length === tamanho ? dados : new Float64Array(tamanho);
   const extras = [], eventos = {};
@@ -61,9 +61,14 @@ function retrato(dados, primeiro = false) {
     choques.push(choque);
   }
   choques.reverse();
+  const queda = cortou ? {
+    blocosCaidos: sim.blocosCaidos,
+    pecasCaidas: Object.fromEntries(["rotores", "caixas", "bumpers"].map(k => [k, sim[k].map(p => !!p.caiu)])),
+  } : {};
   postMessage({
     acao: primeiro ? "pronto" : "retrato", rodada: pedido.rodada, passos, tempo, tempoDaLargada, largou, porteira: !!sim.porteira,
-    numeros, extras, eventos, pedacos, choques, totalDeChoques, ...(primeiro && pedido.enviarGrade !== false && { gradeDosPisos: sim.gradeDosPisos }),
+    numeros, extras, eventos, pedacos, choques, totalDeChoques, ...queda,
+    ...((cortou || (primeiro && pedido.enviarGrade !== false)) && { gradeDosPisos: sim.gradeDosPisos }),
   }, [numeros.buffer]);
 }
 
@@ -93,12 +98,15 @@ self.onmessage = async ({ data: m }) => {
       sim = null;
     } else if (m.acao === "avancar" && sim) {
       // (a largada entra na fila entre os passos de antes e os de depois)
-      for (let i = 0; i < m.passos; i++) {
+      let corte = 0;
+      for (let i = 0; i <= m.passos; i++) {
         if (i === m.largarDepois) largar(sim);
-        passo(sim);
+        while (m.cortes?.[corte]?.depois === i) {
+          derrubarBlocos(sim, new Set(m.cortes[corte++].ids));
+        }
+        if (i < m.passos) passo(sim);
       }
-      if (m.largarDepois === m.passos) largar(sim);
-      retrato(m.numeros);
+      retrato(m.numeros, false, corte > 0);
     } else if (m.acao === "assinatura" && sim) {
       postMessage({ acao: "assinatura", rodada: pedido.rodada, passos: sim.passos, assinatura: assinatura(sim) });
     }

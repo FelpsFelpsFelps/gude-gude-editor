@@ -4,8 +4,14 @@
 function aplicarRetrato(sim, m) {
   for (const k of ["passos", "tempo", "tempoDaLargada", "largou", "porteira", "pedacos", "totalDeChoques"]) sim[k] = m[k];
   const { numeros, extras, eventos } = m;
+  if ("gradeDosPisos" in m) sim.gradeDosPisos = m.gradeDosPisos;
+  if (m.blocosCaidos) {
+    sim.blocosCaidos = m.blocosCaidos;
+    for (const k of ["rotores", "caixas", "bumpers"]) {
+      sim[k].forEach((peca, i) => { peca.caiu = m.pecasCaidas[k][i]; });
+    }
+  }
   if (m.acao === "pronto") {
-    sim.gradeDosPisos = m.gradeDosPisos;
     const quantas = (numeros.length - 2 * sim.rotores.length - sim.caixas.length - sim.bumpers.length) / 7;
     sim.bolinhas = Array.from({ length: quantas }, (_, id) => ({
       id, skin: 1 + (id % 5), corpo: { v: null, linvel() { return this.v; } }, x: 0, y: 0, g: 0, ax: 0, ay: 0, ag: 0,
@@ -80,6 +86,7 @@ export function abrirMotorDoTeste(pista, opcoes, aoFalhar) {
     bumpers: (pista.bumpers || []).map(() => ({ batida: 0 })),
   };
   let numeros, emVoo = 0, naFila = 0, largarDepois = null, podeMandar = false, abriu = false;
+  let cortes = [];
   let ultimoPasso = -1, ultimaFracao = 0;
   let resolver, rejeitar;
   const pronto = new Promise((ok, falha) => { resolver = ok; rejeitar = falha; });
@@ -95,6 +102,12 @@ export function abrirMotorDoTeste(pista, opcoes, aoFalhar) {
       if (motor.largou) return;
       motor.largou = true;
       largarDepois = naFila;
+      mandar();
+    },
+    derrubarBlocos(ids) {
+      // Executa após os passos que já estavam na fila, no mesmo lote.
+      if (!ids.size) return;
+      cortes.push({ depois: naFila, ids: [...ids] });
       mandar();
     },
     fracao(resto, lenta) {
@@ -113,11 +126,12 @@ export function abrirMotorDoTeste(pista, opcoes, aoFalhar) {
     },
   };
   function mandar() {
-    if (estado.atual?.rodada !== rodada || !podeMandar || (!naFila && largarDepois === null)) return;
+    if (estado.atual?.rodada !== rodada || !podeMandar || (!naFila && largarDepois === null && !cortes.length)) return;
     podeMandar = false;
     emVoo = naFila;
-    worker.postMessage({ acao: "avancar", rodada, passos: naFila, largarDepois, numeros }, [numeros.buffer]);
+    worker.postMessage({ acao: "avancar", rodada, passos: naFila, largarDepois, numeros, ...(cortes.length && { cortes }) }, [numeros.buffer]);
     naFila = 0; largarDepois = null;
+    cortes = [];
   }
   function receber(m) {
     if (m.acao === "pronto") {
