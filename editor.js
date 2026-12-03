@@ -2210,8 +2210,25 @@ tela.addEventListener("pointerleave", () => { pairando = null; });
 tela.addEventListener("wheel", (e) => {
   e.preventDefault();
   const r = tela.getBoundingClientRect();
-  zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top);
+  // ZOOM SUAVE (03/12, pedido do usuário: "o zoom da rodinha mais suave"): cada
+  // giro soma ao ALVO (1,15× por dente, como antes; touchpad = passos pequenos) e
+  // o zoom chega lá aos poucos, quadro a quadro (andarZoomSuave), no ponto do mouse
+  const linhas = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 300 : 1;
+  const dentes = Math.max(-3, Math.min(3, -e.deltaY * linhas / 100));
+  const atual = zoomSuave ? zoomSuave.alvo : cam.zoom;
+  zoomSuave = { alvo: Math.max(0.02, Math.min(4, atual * Math.pow(1.15, dentes))), sx: e.clientX - r.left, sy: e.clientY - r.top, quando: performance.now() };
 }, { passive: false });
+// (o zoom da rodinha andando: ~90% do caminho em 0,08 s — era 0,15, o usuário
+// achou com atraso (03/12); perto do alvo, para)
+const ZOOM_SUAVE_MS = 35;
+let zoomSuave = null;
+function andarZoomSuave(agora) {
+  if (!zoomSuave) return;
+  const dt = Math.min(50, Math.max(0, agora - zoomSuave.quando)); zoomSuave.quando = agora;
+  const falta = Math.log(zoomSuave.alvo / cam.zoom);
+  if (Math.abs(falta) < 0.002) { zoom(zoomSuave.alvo / cam.zoom, zoomSuave.sx, zoomSuave.sy); zoomSuave = null; return; }
+  zoom(Math.exp(falta * (1 - Math.exp(-dt / ZOOM_SUAVE_MS))), zoomSuave.sx, zoomSuave.sy);
+}
 tela.addEventListener("contextmenu", (e) => e.preventDefault());
 // SEM BOTÃO DIREITO no editor inteiro (01/12, pedido do usuário: "não dar para dar
 // botão direito"): o menu do navegador não abre na barra, na biblioteca nem nos
@@ -2814,9 +2831,92 @@ function conferirCampo(an) {
     an.erros.push({ texto: `Peça fora do campo (${TAMANHO_DO_CAMPO.toLocaleString("pt-BR")} × ${TAMANHO_DO_CAMPO.toLocaleString("pt-BR")}): traga para dentro da área clara.`, campo: true });
   an.ok = an.erros.length === 0;
 }
+// EDITOR LEVE (03/12, pedido do usuário: "chegar a 60 quadros" e "bem leve para
+// PCs mais fracos"). Medido na Árvore de Habilidosos (174 peças, 507 pedaços de
+// chão, 5.801 paredes) com a pista toda na tela: o script do quadro era só ~2,7
+// ms, mas a PINTURA do chão (~4 ms montando o caminho + ~4 ms pintando) e das
+// paredes (~5–8 ms) passava dos 16,7 ms — com o zoom ou o mapa andando, todo
+// quadro pintava tudo de novo e caía para ~30 quadros/s. Agora:
+//  (1) os CAMINHOS (Path2D) do chão, dos obstáculos, das paredes e dos postes são
+//      montados UMA vez por análise (mudou a pista = monta de novo);
+//  (2) de longe, o chão e as paredes viram duas IMAGENS PRONTAS da pista toda
+//      (como os ladrilhos da corrida), feitas numa escala de potência de 2 um pouco
+//      ACIMA da tela (fica nítido) e só esticadas enquanto o zoom/mapa anda. Só
+//      com a pista parada há ESPERA_DA_CAMADA ms (arrastando peça a pista muda a
+//      cada movimento: aí desenha direto, como antes) e se a imagem couber em
+//      LADO_DA_CAMADA px (de perto não cabe: desenha direto — com pouca coisa na
+//      tela, é barato). A ordem do desenho continua a mesma (chão, destaques,
+//      turbos, paredes...).
+const caminhosGuardados = new WeakMap();
+export function caminhosDaPista(p) {
+  let c = caminhosGuardados.get(p);
+  if (c) return c;
+  const pisos = new Path2D();
+  // (todos no MESMO sentido — 02/12, ENCONTRO DE PISTAS: pisos de sentidos
+  // contrários se sobrepondo se anulavam no preenchimento e ficava um buraco)
+  for (const q of p.pisos) {
+    let a = 0;
+    for (let i = 0, j = q.length - 1; i < q.length; j = i++) a += (q[j][0] - q[i][0]) * (q[j][1] + q[i][1]);
+    const r = a < 0 ? [...q].reverse() : q;
+    pisos.moveTo(...r[0]); for (let i = 1; i < r.length; i++) pisos.lineTo(...r[i]); pisos.closePath();
+  }
+  // (os obstáculos, cada um no seu caminho, como antes: um preenchimento por obstáculo)
+  const obstaculos = p.obstaculos.map((o) => { const g = new Path2D(); o.forEach((q, i) => (i ? g.lineTo(...q) : g.moveTo(...q))); g.closePath(); return g; });
+  const paredes = new Path2D();
+  for (const [x1, y1, x2, y2] of p.paredes) { paredes.moveTo(x1, y1); paredes.lineTo(x2, y2); }
+  const postes = new Path2D();
+  for (const [x, y, r] of p.postes) { postes.moveTo(x + r, y); postes.arc(x, y, r, 0, Math.PI * 2); }
+  c = { pisos, obstaculos, paredes, postes };
+  caminhosGuardados.set(p, c);
+  return c;
+}
+export function desenharChaoDaPista(g, c, paleta) {
+  g.lineJoin = "round"; g.lineCap = "round";
+  g.fillStyle = css(paleta.chao); g.strokeStyle = css(paleta.chao); g.lineWidth = 24;
+  g.fill(c.pisos); g.stroke(c.pisos);
+}
+export function desenharParedesDaPista(g, c, paleta, minimo) {
+  g.lineJoin = "round"; g.lineCap = "round";
+  g.fillStyle = css(paleta.paredeTopo);
+  for (const o of c.obstaculos) g.fill(o);
+  g.strokeStyle = css(paleta.paredeTopo); g.lineWidth = Math.max(10, minimo);
+  g.stroke(c.paredes);
+  g.fillStyle = css(paleta.posteTopo);
+  g.fill(c.postes);
+}
+const LADO_DA_CAMADA = 2048, ESPERA_DA_CAMADA = 150;
+// (uma "fábrica" de camadas: cada tela tem a sua — o editor e o TESTE 2D do
+// editor público, que importa daqui; 03/12)
+export function fazerCamadas() {
+  let feita = null, vista = { p: null, desde: 0 };
+  return (p, paleta, tema, zoom, dpr, agora) => {
+    if (vista.p !== p) vista = { p, desde: agora };
+    const cx = p.caixa;
+    if (!cx || !p.blocos || !p.blocos.length) return null;
+    const escala = Math.pow(2, Math.ceil(Math.log2(zoom * dpr)));
+    const margem = 60, x = cx.x1 - margem, y = cx.y1 - margem, w = cx.x2 - cx.x1 + margem * 2, h = cx.y2 - cx.y1 + margem * 2;
+    const W = Math.ceil(w * escala), H = Math.ceil(h * escala);
+    if (W > LADO_DA_CAMADA || H > LADO_DA_CAMADA || W < 1 || H < 1) return null;
+    if (feita && feita.p === p && feita.tema === tema && feita.escala === escala) return feita;
+    if (agora - vista.desde < ESPERA_DA_CAMADA) return null;   // (a pista acabou de mudar: desenha direto)
+    const fazer = () => { const c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d"); g.setTransform(escala, 0, 0, escala, -x * escala, -y * escala); return [c, g]; };
+    const [chao, gc] = fazer(), [paredes, gp] = fazer();
+    const caminhos = caminhosDaPista(p);
+    desenharChaoDaPista(gc, caminhos, paleta);
+    // (a grossura das paredes: a do meio dos zooms que usam esta escala — de
+    // perto, 1,5 px na tela, como no desenho direto)
+    desenharParedesDaPista(gp, caminhos, paleta, 1.5 / (escala / dpr / Math.SQRT2));
+    if (feita) { feita.chao.width = feita.paredes.width = 0; }   // (libera a memória da anterior)
+    feita = { p, tema, escala, chao, paredes, x, y, w, h };
+    return feita;
+  };
+}
+const camadasDoEditor = fazerCamadas();
+const camadasDaPista = (p, paleta, agora) => camadasDoEditor(p, paleta, rascunho.tema, cam.zoom, dpr, agora);
 function quadro(agora = performance.now()) {
   if (!aberto || !rascunho || $("ed-construcao").hidden || $("editor").hidden) return;
   andarComAsTeclas(agora);
+  andarZoomSuave(agora);
   if (montagemPendente) { montagemPendente = false; reanalisarRapido(); prepararSetas(); }
   if (!precisaDesenhar(agora)) { requestAnimationFrame(quadro); return; }
   posicionarOpcoesAoLado();
@@ -2853,17 +2953,10 @@ function quadro(agora = performance.now()) {
   if (p) {
     const minimo = 1.5 / cam.zoom;
     ctx.lineJoin = "round"; ctx.lineCap = "round";
-    ctx.fillStyle = css(paleta.chao); ctx.strokeStyle = css(paleta.chao); ctx.lineWidth = 24;
-    ctx.beginPath();
-    // (todos no MESMO sentido — 02/12, ENCONTRO DE PISTAS: pisos de sentidos
-    // contrários se sobrepondo se anulavam no preenchimento e ficava um buraco)
-    for (const q of p.pisos) {
-      let a = 0;
-      for (let i = 0, j = q.length - 1; i < q.length; j = i++) a += (q[j][0] - q[i][0]) * (q[j][1] + q[i][1]);
-      const r = a < 0 ? [...q].reverse() : q;
-      ctx.moveTo(...r[0]); for (let i = 1; i < r.length; i++) ctx.lineTo(...r[i]); ctx.closePath();
-    }
-    ctx.fill(); ctx.stroke();
+    // (o chão e as paredes vêm PRONTOS — ver camadasDaPista: 03/12, editor leve)
+    const camadas = camadasDaPista(p, paleta, agora);
+    if (camadas) ctx.drawImage(camadas.chao, camadas.x, camadas.y, camadas.w, camadas.h);
+    else desenharChaoDaPista(ctx, caminhosDaPista(p), paleta);
     if (p.vistaDaLargada) { /* (a caixa da largada já é piso) */ }
     const destacar = (id, cor, linha) => {
       const b = p.blocos.find((x) => x.id === id);
@@ -2897,16 +2990,8 @@ function quadro(agora = performance.now()) {
       for (let x = 14 + ande - 40; x < t.comprimento - 18; x += 40) { if (x < 6) continue; ctx.beginPath(); ctx.moveTo(x, -12); ctx.lineTo(x + 14, 0); ctx.lineTo(x, 12); ctx.closePath(); ctx.fill(); }
       ctx.restore();
     }
-    ctx.fillStyle = css(paleta.paredeTopo);
-    for (const o of p.obstaculos) { ctx.beginPath(); o.forEach((q, i) => (i ? ctx.lineTo(...q) : ctx.moveTo(...q))); ctx.closePath(); ctx.fill(); }
-    ctx.strokeStyle = css(paleta.paredeTopo); ctx.lineWidth = Math.max(10, minimo);
-    ctx.beginPath();
-    for (const [x1, y1, x2, y2] of p.paredes) { ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); }
-    ctx.stroke();
-    ctx.fillStyle = css(paleta.posteTopo);
-    ctx.beginPath();
-    for (const [x, y, r] of p.postes) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2); }
-    ctx.fill();
+    if (camadas) ctx.drawImage(camadas.paredes, camadas.x, camadas.y, camadas.w, camadas.h);
+    else desenharParedesDaPista(ctx, caminhosDaPista(p), paleta, minimo);
     // BUMPER e CAIXA (com a área dos pedaços tracejada)
     desenharSoltosSimples(ctx, p, paleta, cam.zoom, true);
     desenharPortaisSimples(ctx, p, cam.zoom, segundos, arraste && arraste.juntarCom != null ? arraste.juntarCom : null);
@@ -2979,17 +3064,22 @@ function quadro(agora = performance.now()) {
       const cs = [...marcados].map(infoDe).filter(Boolean).map((i) => i.caixa);
       if (cs.length) {
         const x1 = Math.min(...cs.map((c) => c.x1)), y1 = Math.min(...cs.map((c) => c.y1)), x2 = Math.max(...cs.map((c) => c.x2)), y2 = Math.max(...cs.map((c) => c.y2));
+        // QUADRADINHOS SEMPRE NA CAIXA TRACEJADA (03/12, pedido do usuário): com os
+        // quadradinhos de tamanho, a caixa tracejada da seleção É a caixa girada da
+        // peça (onde eles ficam); antes eram duas — a tracejada reta e a girada —, e
+        // na peça girada os quadradinhos ficavam longe da tracejada. Sem
+        // quadradinhos (vários escolhidos, peça sem tamanho, travada, celular): a reta.
+        const todas = podeMexer() ? alcasAgora() : [];
+        const canto = todas.find((a) => a.tipo === "canto");
         ctx.setLineDash([10 / cam.zoom, 8 / cam.zoom]); ctx.strokeStyle = "rgba(196, 181, 253, 0.7)"; ctx.lineWidth = 1.5 / cam.zoom;
-        ctx.strokeRect(x1, y1, x2 - x1, y2 - y1); ctx.setLineDash([]);
+        if (canto) {
+          const L = canto.caixaLocal, q = [[L.x1, L.y1], [L.x2, L.y1], [L.x2, L.y2], [L.x1, L.y2]].map(canto.T.ponto);
+          ctx.strokeStyle = "rgba(221, 214, 254, 0.9)";
+          ctx.beginPath(); q.forEach((p, i) => (i ? ctx.lineTo(...p) : ctx.moveTo(...p))); ctx.closePath(); ctx.stroke();
+        } else ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+        ctx.setLineDash([]);
         if (podeMexer()) {
-          const tam = 7 / cam.zoom, todas = alcasAgora();
-          // a caixa GIRADA da peça (com os quadradinhos), como no Photoshop
-          const canto = todas.find((a) => a.tipo === "canto");
-          if (canto) {
-            const L = canto.caixaLocal, q = [[L.x1, L.y1], [L.x2, L.y1], [L.x2, L.y2], [L.x1, L.y2]].map(canto.T.ponto);
-            ctx.strokeStyle = "rgba(237, 233, 254, 0.85)"; ctx.lineWidth = 1.2 / cam.zoom;
-            ctx.beginPath(); q.forEach((p, i) => (i ? ctx.lineTo(...p) : ctx.moveTo(...p))); ctx.closePath(); ctx.stroke();
-          }
+          const tam = 7 / cam.zoom;
           for (const a of todas) {
             if (a.tipo === "giro") {
               ctx.strokeStyle = "rgba(196, 181, 253, 0.7)"; ctx.lineWidth = 1.5 / cam.zoom;

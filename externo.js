@@ -19,7 +19,7 @@
 // junta ele, o editor e o resto numa pasta pronta para o GitHub.
 
 import "./marca.js";   // (TEM de ser o primeiro: liga o modo externo do editor)
-import { abrirEditor, desenharCanhaoSimples, temMudancaSemCodigo } from "./editor.js";
+import { abrirEditor, caminhosDaPista, desenharCanhaoSimples, desenharChaoDaPista, desenharParedesDaPista, fazerCamadas, temMudancaSemCodigo } from "./editor.js";
 import { ErroDeCodigo, TAMANHO_DO_AUTOR, TAMANHO_DO_NOME, codificar, lerPista, limparTexto } from "./codigo.js";
 import { VERSAO_DO_JOGO } from "./versao.js";
 import { distanciaNoCaminho, montarPista, podeTestar } from "./blocos.js";
@@ -451,6 +451,7 @@ function bandeiraNoTeste(cx, cy) {
   return null;
 }
 // SIMPLES: o mesmo jeito do editor (sem sombra, sem relevo) + as bolinhas
+const camadasDoTeste = fazerCamadas();
 function desenharSimples(sim, fracao, dpr, agora) {
   const p = teste.pista, paleta = paletaDoTema(p.tema), cam = teste.cam, z = cam.zoom * dpr, w = tela.width, h = tela.height;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -458,13 +459,16 @@ function desenharSimples(sim, fracao, dpr, agora) {
   ctx.fillStyle = css(paleta.terreno); ctx.fillRect(0, 0, w, h);
   ctx.setTransform(z, 0, 0, z, w / 2 - cam.x * z, h / 2 - cam.y * z);
   ctx.lineJoin = "round"; ctx.lineCap = "round";
-  ctx.fillStyle = css(paleta.chao); ctx.strokeStyle = css(paleta.chao); ctx.lineWidth = 24;
-  ctx.beginPath();
-  for (const q of p.pisos) { ctx.moveTo(...q[0]); for (let i = 1; i < q.length; i++) ctx.lineTo(...q[i]); ctx.closePath(); }
-  ctx.fill(); ctx.stroke();
+  // TESTE LEVE (03/12, pedido do usuário: "bem leve para PCs mais fracos"): o chão
+  // e as paredes vêm PRONTOS, como no editor (fazerCamadas/caminhosDaPista em
+  // editor.js) — antes o chão era montado 2 vezes por quadro (pintar e recortar
+  // o turbo) e as paredes pintadas de novo a cada quadro
+  const caminhos = caminhosDaPista(p), camadas = camadasDoTeste(p, paleta, p.tema, cam.zoom, dpr, agora);
+  if (camadas) { ctx.drawImage(camadas.chao, camadas.x, camadas.y, camadas.w, camadas.h); ctx.lineJoin = "round"; ctx.lineCap = "round"; }
+  else desenharChaoDaPista(ctx, caminhos, paleta);
   const segundos = agora / 1000;
   // (o turbo só aparece onde tem pista: recortado pelo chão — pedido do usuário, 30/11)
-  if (p.turbos.length) { ctx.save(); ctx.beginPath(); for (const q of p.pisos) { ctx.moveTo(...q[0]); for (let i = 1; i < q.length; i++) ctx.lineTo(...q[i]); ctx.closePath(); } ctx.clip(); }
+  if (p.turbos.length) { ctx.save(); ctx.clip(caminhos.pisos); }
   for (const t of p.turbos) {
     ctx.fillStyle = "rgba(245, 158, 11, 0.40)";
     ctx.beginPath(); t.poligono.forEach((q, i) => (i ? ctx.lineTo(...q) : ctx.moveTo(...q))); ctx.closePath(); ctx.fill();
@@ -475,16 +479,8 @@ function desenharSimples(sim, fracao, dpr, agora) {
     ctx.restore();
   }
   if (p.turbos.length) ctx.restore();
-  ctx.fillStyle = css(paleta.paredeTopo);
-  for (const o of p.obstaculos) { ctx.beginPath(); o.forEach((q, i) => (i ? ctx.lineTo(...q) : ctx.moveTo(...q))); ctx.closePath(); ctx.fill(); }
-  ctx.strokeStyle = css(paleta.paredeTopo); ctx.lineWidth = Math.max(10, 1.5 / cam.zoom);
-  ctx.beginPath();
-  for (const [x1, y1, x2, y2] of p.paredes) { ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); }
-  ctx.stroke();
-  ctx.fillStyle = css(paleta.posteTopo);
-  ctx.beginPath();
-  for (const [x, y, r] of p.postes) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2); }
-  ctx.fill();
+  if (camadas) ctx.drawImage(camadas.paredes, camadas.x, camadas.y, camadas.w, camadas.h);
+  else desenharParedesDaPista(ctx, caminhos, paleta, 1.5 / cam.zoom);
   // BUMPER e CAIXA: a caixa só até quebrar; depois, os pedaços (como a física)
   const inteiras = (p.caixas || []).filter((_, i) => !sim.caixas || !sim.caixas[i] || sim.caixas[i].quebrou === null);
   desenharSoltosSimples(ctx, { bumpers: p.bumpers, caixas: inteiras }, paleta, cam.zoom, false);
@@ -519,14 +515,24 @@ function desenharSimples(sim, fracao, dpr, agora) {
   if (sim.porteira && p.porteira) { ctx.strokeStyle = "#a78bfa"; ctx.lineWidth = 12; ctx.beginPath(); ctx.moveTo(p.porteira[0], p.porteira[1]); ctx.lineTo(p.porteira[2], p.porteira[3]); ctx.stroke(); }
   // as bolinhas (só a cor de cada uma); as do CANHÃO, no ar, por cima de
   // tudo, um pouco maiores e com a sombra no chão
-  const voando = [];
+  // (as do chão JUNTAS POR COR: um preenchimento por cor, não um por bolinha —
+  // 03/12, teste leve; quem está no pulinho vem por cima, com a sombra)
+  const voando = [], pulando = [], porCor = new Map();
   for (const b of sim.bolinhas) {
     if (!b.viva || b.tubo) continue;
     const x = b.ax + (b.x - b.ax) * fracao, y = b.ay + (b.y - b.ay) * fracao;
     if (b.voo) { voando.push([b, x, y]); continue; }
     // (o pulinho de quem bateu forte e a parede segurou: sombra no chão, bolinha em cima)
     const hq = b.quique ? alturaDoQuique(sim, b, fracao) * 0.9 : 0;
-    if (hq) { ctx.fillStyle = "rgba(0, 0, 0, 0.25)"; ctx.beginPath(); ctx.arc(x, y, RAIO, 0, Math.PI * 2); ctx.fill(); }
+    if (hq) { pulando.push([b, x, y, hq]); continue; }
+    const cor = CORES[b.skin] || CORES[1];
+    let g = porCor.get(cor);
+    if (!g) porCor.set(cor, (g = new Path2D()));
+    g.moveTo(x + RAIO, y); g.arc(x, y, RAIO, 0, Math.PI * 2);
+  }
+  for (const [cor, g] of porCor) { ctx.fillStyle = cor; ctx.fill(g); }
+  for (const [b, x, y, hq] of pulando) {
+    ctx.fillStyle = "rgba(0, 0, 0, 0.25)"; ctx.beginPath(); ctx.arc(x, y, RAIO, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = CORES[b.skin] || CORES[1];
     ctx.beginPath(); ctx.arc(x, y - hq, RAIO, 0, Math.PI * 2); ctx.fill();
   }
