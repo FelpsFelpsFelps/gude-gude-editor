@@ -25,7 +25,7 @@
 //  - Pista nova começa VAZIA (28/11); blocos novos vêm com o giro padrão (30°).
 // As pistas ficam no PROGRAMA (pistas_personalizadas.json, com modo "cima").
 
-import { BLOCOS, GIRO_PADRAO, GRUPOS, degrauDe, quantosDegraus, valorDoDegrau, TEMA_DE_CIMA, blocoNovo, conexoesDoBloco, dentroDoPoligono, emSequencia, encadear, encaixar,
+import { BLOCOS, GIRO_PADRAO, GRUPOS, degrauDe, quantosDegraus, valorDoDegrau, TEMA_DE_CIMA, blocoNovo, chaveDaMontagem, conexoesDoBloco, dentroDoPoligono, emSequencia, encadear, encaixar,
          TAMANHO_DO_CAMPO, contornoDaSaidaDePortal, geometriaDoBloco, montarPista, normalizarGiro, parametrosDoBloco, podeTestar, transformacao } from "./blocos.js";
 import { COR_DO_PORTAL, desenharBandeira, desenharCanhaoDeCima, desenharFaixasDaChegada, desenharFunilSimples, desenharPistaPequena, desenharPortaisSimples, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
 import { TEMAS } from "./temas.js";
@@ -83,6 +83,7 @@ let rascunho = null;            // {id, nome, tema, blocos} (+ comunidade, autor
 let travada = false;
 let salvoComo = "";
 let analise = null;             // montarPista(rascunho)
+let montagemCompleta = null;    // {chave, analise}, sem os avisos de choque do editor
 let marcados = new Set();       // ids dos blocos escolhidos
 let copiados = null;
 let proximoId = 1;
@@ -175,6 +176,7 @@ function fecharEditor() {
   aberto = false;
   $("editor").hidden = true;
   rascunho = null;
+  montagemCompleta = null;
   if (aoSair) aoSair();
 }
 
@@ -258,11 +260,11 @@ function paraMontagemLivre() {
   for (const b of rascunho.blocos) b.params = { ...parametrosDoBloco(b.tipo, b.params), giro: normalizarGiro(Number(b.params && b.params.giro) || 0) };
 }
 // (editor externo) abrir uma pista vinda de um código (decodificar em codigo.js)
-function abrirDefinicao(def) {
+function abrirDefinicao(def, montada) {
   rascunho = { id: null, nome: def.nome, tema: TEMAS[def.tema] ? def.tema : TEMA_DE_CIMA, blocos: JSON.parse(JSON.stringify(def.blocos)), autor: def.autor || "" };
   paraMontagemLivre();
   salvoComo = foto();
-  abrirConstrucao();
+  abrirConstrucao(montada);
 }
 // O tema das PISTAS NOVAS (02/12, pedido do usuário: o Natal; as oficiais, as
 // salvas e as abertas por código continuam com o delas). Indisponível = Clássico.
@@ -278,7 +280,8 @@ $("ed-nova").addEventListener("click", () => { if (podeMexer()) novaPista(); });
 $("ed-voltar-selecao").addEventListener("click", fecharEditor);
 
 // ---------- Construção ----------
-function abrirConstrucao() {
+function abrirConstrucao(montada = null) {
+  montagemCompleta = montada;
   $("ed-lista").hidden = true;
   $("ed-construcao").hidden = false;
   proximoId = Math.max(0, ...rascunho.blocos.map((b) => b.id)) + 1;
@@ -485,12 +488,13 @@ function testar() {
   $("editor").hidden = true;
   fecharTemas();
   const copia = JSON.parse(JSON.stringify({ nome: rascunho.nome, tema: rascunho.tema, modo: "cima", blocos: rascunho.blocos, checkpoints: checkpointsNoMundo() }));
-  const erro = aoTestar(copia, () => {
+  const erro = aoTestar(copia, (falha) => {
     $("editor").hidden = false;
     ajustarTela();
     requestAnimationFrame(quadro);
-    recado("Voltou do teste.", "ok");
-  });
+    if (falha) recado(`Para testar: ${falha}`, "erro");
+    else recado("Voltou do teste.", "ok");
+  }, montagemCompleta);
   if (erro) { $("editor").hidden = false; recado(`Para testar: ${erro}`, "erro"); requestAnimationFrame(quadro); }
 }
 async function salvar() {
@@ -636,7 +640,13 @@ function refazer() {
 function reanalisar() {
   arrumarPortais();
   anotarMudanca();
-  analise = montarPista(rascunho, { quantas: 1000, campo: TAMANHO_DO_CAMPO });   // (campo: 02/12, o limite do campo)
+  // (03/12) Sem mudanças, Testar evita duas remontagens.
+  // Os avisos do editor continuam sendo refeitos aqui.
+  const chave = chaveDaMontagem(rascunho);
+  if (chave === null || montagemCompleta?.chave !== chave) montagemCompleta = { chave, analise: montarPista(rascunho, { quantas: 1000, campo: TAMANHO_DO_CAMPO }) };
+  const montada = montagemCompleta.analise;
+  // (a lista na pista lida e no Testar é a original, sem os avisos do editor)
+  analise = { ...montada, avisos: [...montada.avisos] };
   msDosEncontros = analise.pista.msDosEncontros || 0;
   conferirCampo(analise);
   avisarChoquesNoAr(analise);
@@ -807,10 +817,13 @@ function avisarChoquesNoAr(an, arrastando = false) {
   if (!an) return;
   // (no ARRASTO, no máximo a cada 120 ms: entre uma conta e outra fica a de antes)
   const agora = performance.now();
-  if (arrastando && agora - choquesDoArrasto.quando < 120) an.choques = choquesDoArrasto.lista;
-  else { an.choques = choquesDosCanhoes(an.pista); choquesDoArrasto = { quando: arrastando ? agora : -Infinity, lista: an.choques }; }
+  if (!arrastando || agora - choquesDoArrasto.quando >= 120) choquesDoArrasto = { quando: arrastando ? agora : -Infinity, lista: choquesDosCanhoes(an.pista) };
+  porAvisosDeChoque(an, choquesDoArrasto.lista);
+}
+function porAvisosDeChoque(an, choques) {
+  an.choques = choques;
   // (um aviso por choque, mostrado no painel dos DOIS canhões: blocos)
-  for (const q of an.choques) an.avisos.push({ texto: "Choque no ar", bloco: q.a.bloco, blocos: [q.a.bloco, q.b.bloco], ir: q.centro, choque: true });
+  for (const q of choques) an.avisos.push({ texto: "Choque no ar", bloco: q.a.bloco, blocos: [q.a.bloco, q.b.bloco], ir: q.centro, choque: true });
 }
 // O CONTADOR DE PEÇAS (01/12, pedidos do usuário): ícone de peça + "10/200",
 // AO LADO DA ENGRENAGEM (#ed-gaveta: a engrenagem e ele numa linha, #ed-linha-gaveta);
