@@ -424,10 +424,12 @@ function corMediaDoCenario(chave, base, manchas) {
 }
 
 // ---------- Texturas (feitas uma vez; o sorteio tem semente: sempre igual) ----------
-function textura(tipo, p) {
+// São fontes de desenho. Mantém a aceleração quando alguém lê os pixels de
+// uma textura compartilhada, como no cálculo da cor média do cenário.
+function textura(tipo) {
   const T = 256, c = document.createElement("canvas");
   c.width = c.height = T;
-  const g = c.getContext("2d"), sorte = sorteador(tipo === "placas" ? 7 : tipo === "granulado" ? 11 : 3);
+  const g = c.getContext("2d", { willReadFrequently: false }), sorte = sorteador(tipo === "placas" ? 7 : tipo === "granulado" ? 11 : 3);
   g.clearRect(0, 0, T, T);
   if (tipo === "placas") {
     // 4 placas por textura, cada uma num tom levemente diferente, com a junta
@@ -448,7 +450,7 @@ function textura(tipo, p) {
   return c;
 }
 // O CHÃO de cada tema, visto de cima (30/11, escolhido pelo usuário pelas
-// fotos): um ladrilho feito uma vez por pista (sorteio com semente: igual em
+// fotos): um ladrilho feito uma vez por tema (sorteio com semente: igual em
 // todas as páginas), desenhado no lugar da grade do cenário. Só no 3D (corrida
 // e TESTE 3D); o editor 2D, o TESTE simples e as miniaturas usam só a cor
 // "terreno" do tema. Tema sem chão próprio = a grade de antes.
@@ -460,7 +462,7 @@ function texturaDoChaoDoTema(id) {
   if (!t || !t.terreno) return null;
   const T = id === "espacial" || id === "neon" ? 1024 : 512, c = document.createElement("canvas");
   c.width = c.height = T;
-  const g = c.getContext("2d"), r = sorteador(1234 + id.length * 17);
+  const g = c.getContext("2d", { willReadFrequently: false }), r = sorteador(1234 + id.length * 17);
   // (o que passa da borda é desenhado também do outro lado: emenda sem costura)
   const dosDoisLados = (f) => { for (const dx of [-T, 0, T]) for (const dy of [-T, 0, T]) { g.save(); g.translate(dx, dy); f(); g.restore(); } };
   const graos = (n, cor, tam) => { for (let i = 0; i < n; i++) { const x = r() * T, y = r() * T, s = tam(); g.fillStyle = cor(); g.fillRect(x, y, s, s); } };
@@ -512,7 +514,7 @@ function manchasDoChaoDoTema(id) {
   if (id !== "vulcanico" && id !== "gelo" && id !== "natal" && id !== "floresta") return null;
   const T = 1536, c = document.createElement("canvas");
   c.width = c.height = T;
-  const g = c.getContext("2d"), rr = sorteador(4321 + id.length * 31);
+  const g = c.getContext("2d", { willReadFrequently: false }), rr = sorteador(4321 + id.length * 31);
   const dosDoisLados = (f) => { for (const dx of [-T, 0, T]) for (const dy of [-T, 0, T]) { g.save(); g.translate(dx, dy); f(); g.restore(); } };
   const mancha = (x, y, s, cor, a) => {
     const gr = g.createRadialGradient(x, y, 0, x, y, s);
@@ -546,7 +548,7 @@ function manchasDoChaoDoTema(id) {
 function texturaDoCenario(tipo) {
   const T = 512, c = document.createElement("canvas");
   c.width = c.height = T;
-  const g = c.getContext("2d"), sorte = sorteador(tipo === "grade" ? 5 : 9);
+  const g = c.getContext("2d", { willReadFrequently: false }), sorte = sorteador(tipo === "grade" ? 5 : 9);
   if (tipo === "grade") {
     g.strokeStyle = css(BRANCO, 0.035); g.lineWidth = 2;
     for (let i = 0; i <= T; i += 128) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, T); g.moveTo(0, i); g.lineTo(T, i); g.stroke(); }
@@ -561,6 +563,21 @@ function texturaDoCenario(tipo) {
     }
   }
   return c;
+}
+
+// (02/12) A textura não muda quando troca a pista ou abre o Teste de novo.
+// Só os padrões pertencem ao canvas da tela.
+const TEXTURAS_DO_PISO = new Map(), TEXTURAS_DO_TEMA = new Map(), TEXTURAS_DO_CENARIO = new Map();
+function prepararTexturas(d, v) {
+  if (!TEXTURAS_DO_PISO.has(v.chao)) TEXTURAS_DO_PISO.set(v.chao, textura(v.chao));
+  if (!TEXTURAS_DO_TEMA.has(v.tema)) TEXTURAS_DO_TEMA.set(v.tema, {
+    base: texturaDoChaoDoTema(v.tema), manchas: manchasDoChaoDoTema(v.tema),
+  });
+  const { base, manchas } = TEXTURAS_DO_TEMA.get(v.tema);
+  if (!base && !TEXTURAS_DO_CENARIO.has(v.cenario)) TEXTURAS_DO_CENARIO.set(v.cenario, texturaDoCenario(v.cenario));
+  d.texturaDoChao = TEXTURAS_DO_PISO.get(v.chao);
+  d.texturaDoCenario = base || TEXTURAS_DO_CENARIO.get(v.cenario);
+  d.manchasDoChao = manchas;
 }
 
 // ---------- Caminhos ----------
@@ -602,9 +619,7 @@ function preparar(d) {
   const { pista, visual: v } = d, p = paletaDoTema(v.tema), k = v.camera;
   const L = [Math.cos((v.luz * Math.PI) / 180), Math.sin((v.luz * Math.PI) / 180)];
   d.paleta = p; d.L = L;
-  d.texturaDoChao = textura(v.chao, p);
-  d.texturaDoCenario = texturaDoChaoDoTema(v.tema) || texturaDoCenario(v.cenario);
-  d.manchasDoChao = manchasDoChaoDoTema(v.tema);
+  prepararTexturas(d, v);
   d.corDoCenario = corMediaDoCenario(`${v.tema}|${v.cenario}`, d.texturaDoCenario, d.manchasDoChao) || p.terreno;
   d.padroesDoChao = null;
   // (todos no MESMO sentido — 02/12, ENCONTRO DE PISTAS: o chão é pintado num
@@ -677,6 +692,8 @@ function preparar(d) {
   d.caixaDaPlataforma = { x1: pista.caixa.x1 - folga, y1: pista.caixa.y1 - folga, x2: pista.caixa.x2 + folga, y2: pista.caixa.y2 + folga };
   d.ladrilhos = new Map();
   d.atlas = null;
+  d.atlasPorZoom = new Map();
+  d.skinsDoAtlas = null;
   // O topo de um pino (feito uma vez por tamanho)
   d.topos = new Map();
 }
@@ -749,7 +766,7 @@ export function liberarDesenho(d) {
   if (!d || d.liberado) return;
   d.liberado = true;
   const zerar = (c) => { if (c && c.width !== undefined) { c.width = 0; c.height = 0; } };
-  for (const m of [d.ladrilhos, d.ladrilhosFixos]) if (m) { for (const t of m.values()) zerar(t.canvas); m.clear(); }
+  for (const m of [d.ladrilhos, d.ladrilhosFixos, d.atlasPorZoom]) if (m) { for (const t of m.values()) zerar(t.canvas); m.clear(); }
   for (const l of [d.telasLivres, d.telasSaindo]) if (l) { for (const c of l) zerar(c); l.length = 0; }
   for (const camada of [d.sombraDaPlataforma, d.sombrasDoPiso, d.sombraDeContato, d.atlas]) if (camada) zerar(camada.canvas);
   if (d.fotos) { for (const f of d.fotos.values()) zerar(f && f.canvas); d.fotos.clear(); }
@@ -1916,21 +1933,30 @@ function desenharLadrilhos(d, ctx, z, dpr, vis) {
 // bolinha a cada quadro: 1 cópia por bolinha em vez de 3 e sem save/restore.
 // Refeito quando o tamanho na tela muda ou uma imagem de skin chega. Muito
 // de perto (bolinha com mais de 48 px), volta ao jeito direto.
-const GIROS = 128;
+const GIROS = 128, SKINS_DO_ATLAS = [1, 2, 3, 4, 5], LIMITE_DE_ATLAS = 2;
 function atlasDasBolinhas(d, z) {
   const s = Math.ceil(RAIO * 2 * z) + 2;
   if (s > 48) return null;
   const chave = `${s}|${Object.keys(adesivosDeImagem).sort().join(",")}`;
   if (d.atlas && d.atlas.chave === chave) return d.atlas;
-  const colunas = 16, linhas = GIROS / colunas, skins = [1, 2, 3, 4, 5], r = RAIO * z;
+  // (02/12) Se volta ao zoom anterior, usa o mesmo atlas. O tamanho
+  // arredondado só vale para o atlas ativo: a imagem e a posição usam o z exato.
+  const adesivos = SKINS_DO_ATLAS.map(adesivoDaSkin), guardados = d.atlasPorZoom;
+  if (!d.skinsDoAtlas || adesivos.some((a, i) => a !== d.skinsDoAtlas[i])) guardados.clear();
+  d.skinsDoAtlas = adesivos;
+  const pronto = guardados.get(z);
+  if (pronto && pronto.chave === chave) {
+    guardados.delete(z); guardados.set(z, pronto);
+    return d.atlas = pronto;
+  }
+  const colunas = 16, linhas = GIROS / colunas, r = RAIO * z;
   const c = document.createElement("canvas");
-  c.width = colunas * s; c.height = linhas * s * skins.length;
+  c.width = colunas * s; c.height = linhas * s * adesivos.length;
   const g = c.getContext("2d");
   g.imageSmoothingQuality = "high";
   const linha = {};
-  skins.forEach((skin, n) => {
-    linha[skin] = n;
-    const adesivo = adesivoDaSkin(skin);
+  adesivos.forEach((adesivo, n) => {
+    linha[SKINS_DO_ATLAS[n]] = n;
     for (let f = 0; f < GIROS; f++) {
       const cx = (f % colunas) * s + s / 2, cy = (n * linhas + Math.floor(f / colunas)) * s + s / 2;
       g.setTransform(1, 0, 0, 1, cx, cy); g.rotate((f / GIROS) * Math.PI * 2);
@@ -1940,6 +1966,8 @@ function atlasDasBolinhas(d, z) {
     }
   });
   d.atlas = { chave, canvas: c, s, colunas, linhas, linha, lado: s / z, meio: s / z / 2 };
+  guardados.delete(z); guardados.set(z, d.atlas);
+  if (guardados.size > LIMITE_DE_ATLAS) guardados.delete(guardados.keys().next().value);
   return d.atlas;
 }
 // TURBO: o mesmo visual do turbo da corrida original (desenharTurbos de
@@ -2431,7 +2459,46 @@ function desenharChegadas(ctx, sim, bx, by, gira, fracao) {
 // desenharam algo com os blocos, e o meio não aparecia). Até 02/12, pista longa
 // mostrava só o COMEÇO, uma barra "/" e o FINAL (28/11); saiu: a inteira é até
 // mais leve (desenha uma vez, a cortada desenhava duas).
-export function desenharPistaPequena(g, p, w, h, margem) {
+const MINIATURAS = new Map(), IDS_DAS_MINIATURAS = new WeakMap();
+const LIMITE_DE_MINIATURAS = 64, LIMITE_DE_PIXELS_DAS_MINIATURAS = 4_000_000;
+const MINIMO_DE_SEGMENTOS_PARA_CACHE = 1_000;
+let proximaMiniatura = 0, pixelsDasMiniaturas = 0;
+// (02/12) Nos cartões, a tela acabou de ser limpa. Se voltamos à mesma
+// definição (ou à mesma geometria já montada), basta copiar o desenho pronto.
+export function desenharPistaPequena(g, p, w, h, margem, definicao = null) {
+  // Nas pistas pequenas, desenhar direto custa menos que copiar o primeiro quadro.
+  if (definicao === null || p.paredes.length < MINIMO_DE_SEGMENTOS_PARA_CACHE ||
+      g.canvas.width !== w || g.canvas.height !== h || w * h > LIMITE_DE_PIXELS_DAS_MINIATURAS) {
+    return pintarPistaPequena(g, p, w, h, margem);
+  }
+  let id = definicao;
+  if (typeof definicao === "object") {
+    if (!IDS_DAS_MINIATURAS.has(definicao)) IDS_DAS_MINIATURAS.set(definicao, ++proximaMiniatura);
+    id = IDS_DAS_MINIATURAS.get(definicao);
+  }
+  const chave = JSON.stringify([id, p.tema || "classico", w, h, margem]);
+  const pronta = MINIATURAS.get(chave);
+  if (pronta) {
+    MINIATURAS.delete(chave); MINIATURAS.set(chave, pronta);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.drawImage(pronta, 0, 0);
+    return;
+  }
+  pintarPistaPequena(g, p, w, h, margem);
+  while (MINIATURAS.size && (MINIATURAS.size >= LIMITE_DE_MINIATURAS || pixelsDasMiniaturas + w * h > LIMITE_DE_PIXELS_DAS_MINIATURAS)) {
+    const [antiga, tela] = MINIATURAS.entries().next().value;
+    pixelsDasMiniaturas -= tela.width * tela.height;
+    MINIATURAS.delete(antiga);
+  }
+  const tela = document.createElement("canvas");
+  tela.width = w; tela.height = h;
+  // Guarda a miniatura pronta em memória da CPU. Se o destino também estiver
+  // na CPU, as próximas cópias não esperam pela GPU.
+  tela.getContext("2d", { willReadFrequently: true }).drawImage(g.canvas, 0, 0);
+  MINIATURAS.set(chave, tela);
+  pixelsDasMiniaturas += w * h;
+}
+function pintarPistaPequena(g, p, w, h, margem) {
   const paleta = paletaDoTema(p.tema || "classico"), c = p.caixa;
   const z = Math.min((w - margem * 2) / (c.x2 - c.x1), (h - margem * 2) / (c.y2 - c.y1));
   g.setTransform(1, 0, 0, 1, 0, 0);
