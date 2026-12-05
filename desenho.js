@@ -424,10 +424,12 @@ function corMediaDoCenario(chave, base, manchas) {
 }
 
 // ---------- Texturas (feitas uma vez; o sorteio tem semente: sempre igual) ----------
+// São fontes de desenho. Mantém a aceleração quando alguém lê os pixels de
+// uma textura compartilhada, como no cálculo da cor média do cenário.
 function textura(tipo) {
   const T = 256, c = document.createElement("canvas");
   c.width = c.height = T;
-  const g = c.getContext("2d"), sorte = sorteador(tipo === "placas" ? 7 : tipo === "granulado" ? 11 : 3);
+  const g = c.getContext("2d", { willReadFrequently: false }), sorte = sorteador(tipo === "placas" ? 7 : tipo === "granulado" ? 11 : 3);
   g.clearRect(0, 0, T, T);
   if (tipo === "placas") {
     // 4 placas por textura, cada uma num tom levemente diferente, com a junta
@@ -460,7 +462,7 @@ function texturaDoChaoDoTema(id) {
   if (!t || !t.terreno) return null;
   const T = id === "espacial" || id === "neon" ? 1024 : 512, c = document.createElement("canvas");
   c.width = c.height = T;
-  const g = c.getContext("2d"), r = sorteador(1234 + id.length * 17);
+  const g = c.getContext("2d", { willReadFrequently: false }), r = sorteador(1234 + id.length * 17);
   // (o que passa da borda é desenhado também do outro lado: emenda sem costura)
   const dosDoisLados = (f) => { for (const dx of [-T, 0, T]) for (const dy of [-T, 0, T]) { g.save(); g.translate(dx, dy); f(); g.restore(); } };
   const graos = (n, cor, tam) => { for (let i = 0; i < n; i++) { const x = r() * T, y = r() * T, s = tam(); g.fillStyle = cor(); g.fillRect(x, y, s, s); } };
@@ -512,7 +514,7 @@ function manchasDoChaoDoTema(id) {
   if (id !== "vulcanico" && id !== "gelo" && id !== "natal" && id !== "floresta") return null;
   const T = 1536, c = document.createElement("canvas");
   c.width = c.height = T;
-  const g = c.getContext("2d"), rr = sorteador(4321 + id.length * 31);
+  const g = c.getContext("2d", { willReadFrequently: false }), rr = sorteador(4321 + id.length * 31);
   const dosDoisLados = (f) => { for (const dx of [-T, 0, T]) for (const dy of [-T, 0, T]) { g.save(); g.translate(dx, dy); f(); g.restore(); } };
   const mancha = (x, y, s, cor, a) => {
     const gr = g.createRadialGradient(x, y, 0, x, y, s);
@@ -546,7 +548,7 @@ function manchasDoChaoDoTema(id) {
 function texturaDoCenario(tipo) {
   const T = 512, c = document.createElement("canvas");
   c.width = c.height = T;
-  const g = c.getContext("2d"), sorte = sorteador(tipo === "grade" ? 5 : 9);
+  const g = c.getContext("2d", { willReadFrequently: false }), sorte = sorteador(tipo === "grade" ? 5 : 9);
   if (tipo === "grade") {
     g.strokeStyle = css(BRANCO, 0.035); g.lineWidth = 2;
     for (let i = 0; i <= T; i += 128) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, T); g.moveTo(0, i); g.lineTo(T, i); g.stroke(); }
@@ -2459,11 +2461,14 @@ function desenharChegadas(ctx, sim, bx, by, gira, fracao) {
 // mais leve (desenha uma vez, a cortada desenhava duas).
 const MINIATURAS = new Map(), IDS_DAS_MINIATURAS = new WeakMap();
 const LIMITE_DE_MINIATURAS = 64, LIMITE_DE_PIXELS_DAS_MINIATURAS = 4_000_000;
+const MINIMO_DE_SEGMENTOS_PARA_CACHE = 1_000;
 let proximaMiniatura = 0, pixelsDasMiniaturas = 0;
 // (02/12) Nos cartões, a tela acabou de ser limpa. Se voltamos à mesma
 // definição (ou à mesma geometria já montada), basta copiar o desenho pronto.
 export function desenharPistaPequena(g, p, w, h, margem, definicao = null) {
-  if (definicao === null || g.canvas.width !== w || g.canvas.height !== h || w * h > LIMITE_DE_PIXELS_DAS_MINIATURAS) {
+  // Nas pistas pequenas, desenhar direto custa menos que copiar o primeiro quadro.
+  if (definicao === null || p.paredes.length < MINIMO_DE_SEGMENTOS_PARA_CACHE ||
+      g.canvas.width !== w || g.canvas.height !== h || w * h > LIMITE_DE_PIXELS_DAS_MINIATURAS) {
     return pintarPistaPequena(g, p, w, h, margem);
   }
   let id = definicao;
@@ -2487,7 +2492,9 @@ export function desenharPistaPequena(g, p, w, h, margem, definicao = null) {
   }
   const tela = document.createElement("canvas");
   tela.width = w; tela.height = h;
-  tela.getContext("2d").drawImage(g.canvas, 0, 0);
+  // Guarda a miniatura pronta em memória da CPU. Se o destino também estiver
+  // na CPU, as próximas cópias não esperam pela GPU.
+  tela.getContext("2d", { willReadFrequently: true }).drawImage(g.canvas, 0, 0);
   MINIATURAS.set(chave, tela);
   pixelsDasMiniaturas += w * h;
 }
