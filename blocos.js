@@ -94,6 +94,9 @@ export const GIRO_PADRAO = 30;
 // bloco e é arredondado (na emenda entre dois blocos não há como arredondar:
 // sobrava uma quina — visto em 28/11)
 const PONTA = 80;
+// Os pinos do Salão novo (04/12): raio 4 (sem o aro no desenho: ver PINO_SEM_ARO
+// em desenho.js), um a cada 50 (× o GARGALO, como os de sempre)
+const PINOS_PEQUENOS = { espaco: 50, raio: 4, espalhar: true };   // (espalhar: de parede a parede, 04/12 — ver espalharPinos)
 // DESCIDA DA LARGADA (28/11, pedido do usuário: "um boostzinho no começo, como
 // uma descida inicial"): m/s² a mais nas zonas do COMEÇO (a caixa e o trecho
 // que afina até o corredor), somados à inclinação de sempre
@@ -172,7 +175,14 @@ export const BLOCOS = {
     ],
     botoes: [parede("curva-dentro", 1), parede("curva-fora", 2), { desenho: "espelhar", ligado: () => true, clicar: (p) => ({ lado: p.lado === 1 ? 0 : 1 }) }],
     aplicar(t, p) {
-      const raio = Math.max(p.raio, t.W / 2 + 60);
+      // O RAIO SÓ DEPENDE DA CURVA (04/12, feedback de jogadores: curva larga com
+      // raio pequeno depois de um corredor estreito fazia um "gancho" — a parede
+      // de dentro passava do centro — e o encaixe saía do lugar): o mínimo vem da
+      // largura DELA (p.corredor, como nas alças), não da que chega (t.W). Assim a
+      // saída é sempre a mesma que o editor usa para encaixar o próximo bloco.
+      // (Chegando um corredor MAIS LARGO que ela, a parede de dentro para no
+      // DENTRO_MINIMO da tartaruga, sem passar do centro.)
+      const raio = Math.max(p.raio, p.corredor / 2 + 60);
       t.curva(raio, p.angulo, p.lado === 1 ? -1 : 1, { aberto: [null, "dentro", "fora", "ambos"][p.laterais] || null });
     },
     alcas: (p) => {
@@ -195,7 +205,7 @@ export const BLOCOS = {
     params: [fixo(numero("raio", "Raio", 200, 1200, 10, 380)), numero("angulo", "Ângulo de cada curva", 15, 70, 5, 35, "°"),
              numero("vezes", "Trocas de lado", 1, 6, 1, 3, ""), corredor()],
     aplicar(t, p) {
-      const raio = Math.max(p.raio, t.W / 2 + 60), a = p.angulo, n = Math.round(p.vezes);
+      const raio = Math.max(p.raio, p.corredor / 2 + 60), a = p.angulo, n = Math.round(p.vezes);   // (só da largura dele: ver a Curva, 04/12)
       t.curva(raio, a, 1);
       for (let i = 1; i < n; i++) t.curva(raio, 2 * a, i % 2 ? -1 : 1);
       t.curva(raio, a, n % 2 ? -1 : 1);
@@ -218,8 +228,10 @@ export const BLOCOS = {
                    linear("largura", [PONTA + p.comprimento, p.largura / 2], [0, 1], 2), linear("largura", [PONTA + p.comprimento, -p.largura / 2], [0, -1], 2),
                    linear("corredor", [PONTA, p.corredor / 2], [0, 1], 2), linear("corredor", [PONTA, -p.corredor / 2], [0, -1], 2)],
   },
+  // (04/12, pedido do usuário: o Salão de antes saiu da biblioteca — oculto —,
+  // mas continua valendo nas pistas e códigos que já usam ele; o novo é o salao_pinos)
   salao: {
-    nome: "Salão de pinos", grupo: "Salas", icone: "grain", larguraFixa: true,
+    nome: "Salão de pinos (antigo)", grupo: "Salas", icone: "grain", larguraFixa: true, oculto: true,
     descricao: "Um salão alongado: alarga, segue largo com pinos que desviam as bolinhas e afina de novo, na mesma direção.",
     params: [
       numero("largura", "Largura", 300, 1400, 10, 560),
@@ -258,8 +270,43 @@ export const BLOCOS = {
               ...lados("corredor", PONTA / 2, p.corredor)];
     },
   },
+  // SALÃO DE PINOS NOVO (04/12, pedido do usuário, prévia aprovada): só pinos
+  // pequenos (raio 4 — um pouco mais que 1/4 da bolinha —, a cada 50), sem o aro
+  // no topo, sem os meio-pinos nas paredes e sem pedras. No máximo o degrau 5
+  // da largura (820) e o 10 do comprimento (1820).
+  salao_pinos: {
+    nome: "Pinos", grupo: "Salas", icone: "grain", larguraFixa: true,   // (nome "Pinos": 04/12, pedido do usuário)
+    descricao: "Um salão alongado cheio de pinos pequenos: alarga, segue largo e afina de novo, na mesma direção.",
+    params: [
+      numero("largura", "Largura", 300, 820, 10, 560),
+      numero("comprimento", "Comprimento (parte larga)", 200, 1820, 10, 1100),
+      fixo(numero("entrada", "Alargamento", 100, 600, 10, 240)),
+      fixo(numero("saida", "Afinamento", 100, 800, 10, 260)),
+      corredor(),
+      botao(opcao("pinos", "Pinos", [[1, "Com pinos"], [0, "Sem pinos (área aberta)"]], 1)),
+    ],
+    // (VAZIA, 07/12, pedido do usuário: "uma nova Sala escrita Vazia, sem os pinos" —
+    // na biblioteca é outra peça, mas é o mesmo bloco com pinos = 0: nada novo no código)
+    variantes: [{ nome: "Vazia", params: { pinos: 0 } }],
+    botoes: [{ desenho: "pinos", ligado: (p) => p.pinos === 1, clicar: (p) => ({ pinos: p.pinos === 1 ? 0 : 1 }) }],
+    aplicar(t, p) {
+      t.reta(PONTA);
+      t.salao({ largura: p.largura, comprimento: p.comprimento, entrada: p.entrada, saida: p.saida,
+                postes: p.pinos ? { ...PINOS_PEQUENOS } : null, amortecedores: false });
+      t.reta(PONTA);
+    },
+    alcas: (p) => {
+      const a = PONTA + p.entrada, b = a + p.comprimento, fim = b + p.saida;
+      return [...lados("largura", a + p.comprimento / 2, p.largura),
+              linear("comprimento", [b, 0], [1, 0]),
+              linear("entrada", [a, -p.largura / 2], [1, 0]),
+              linear("saida", [fim, 0], [1, 0]),
+              ...lados("corredor", PONTA / 2, p.corredor)];
+    },
+  },
   bifurcacao: {
-    nome: "Bifurcação (ilha)", grupo: "Salas", icone: "git-fork", larguraFixa: true,
+    // (04/12, pedido do usuário: o nome "Ilha" e os mesmos máximos do Pinos — ver DEGRAUS)
+    nome: "Ilha", grupo: "Salas", icone: "git-fork", larguraFixa: true,
     descricao: "O corredor alarga, uma ilha arredondada divide em dois caminhos (cada um com a sua força) e eles se juntam de novo.",
     params: [numero("comprimento", "Comprimento da ilha", 300, 2500, 10, 700), numero("ilha", "Largura da ilha", 40, 600, 10, 120),
              fixo(numero("ramo", "Largura de cada caminho", 60, 400, 10, 110)), corredor()],
@@ -419,6 +466,33 @@ export const BLOCOS = {
     aplicar(t) { t.saidasDePortal.push({ centro: [0, 0], dir: [1, 0] }); },
     alcas: () => [],
   },
+  // BOTÃO + PORTA (07/12, pedido do usuário; esboço aprovado): o BOTÃO é um
+  // círculo posto no chão ou em cima de uma parede, que NÃO é obstáculo; a 1ª
+  // bolinha que encosta nele aperta (uma vez só). A PORTA do mesmo número é uma
+  // parede solta (qualquer lugar e giro) que, apertado o botão, ESCORREGA o
+  // próprio comprimento para o lado escolhido e EMPURRA quem está na frente —
+  // abre um caminho e pode fechar outro. Sempre 1 botão para 1 porta (não junta
+  // como o Portal): o editor cria a porta junto com o botão (ela fica oculta na
+  // biblioteca) e apaga os dois juntos. Física em fisica.js (BOTAO, PORTA).
+  botao: {
+    nome: "Botão e Porta", grupo: "Soltos", icone: "hand-finger", solto: true, semGiro: true, par: "botao",
+    descricao: "Um botão no chão ou na parede: a 1ª bolinha que encosta aperta (uma vez só) e a porta do mesmo número escorrega para o lado.",
+    params: [fixo(numero("numero", "Número", 1, 999, 1, 1, ""))],
+    aplicar(t) { t.botoes.push({ centro: [0, 0], raio: BOTAO.raio }); },
+    alcas: () => [],
+  },
+  porta: {
+    nome: "Porta", grupo: "Soltos", icone: "door", solto: true, oculto: true, par: "porta",
+    descricao: "Uma parede que escorrega o próprio comprimento para o lado quando o botão do mesmo número é apertado, empurrando quem estiver na frente.",
+    // (de pé no eixo y do bloco: com o giro da pista, ela atravessa o corredor;
+    // lado 1 = escorrega para a direita de quem anda para a frente do bloco)
+    params: [fixo(numero("numero", "Número", 1, 999, 1, 1, "")), numero("comprimento", "Comprimento", 60, 820, 10, 180),
+             numero("espessura", "Grossura", 10, 24, 2, 16),   // (07/12, pedido do usuário: 3 degraus — ver DEGRAUS)
+             botao(opcao("lado", "Para onde escorrega", [[1, "Para um lado"], [-1, "Para o outro lado"]], 1))],
+    botoes: [{ desenho: "porta-lado", ligado: () => true, clicar: (p) => ({ lado: p.lado >= 0 ? -1 : 1 }) }],
+    aplicar(t, p) { t.portas.push({ centro: [0, 0], comprimento: p.comprimento, lado: p.lado, espessura: p.espessura }); },
+    alcas: (p) => [linear("comprimento", [0, p.comprimento / 2], [0, 1], 2)],
+  },
   // (o TURBO com chão, encaixado no percurso: das pistas em sequência; a
   // biblioteca agora tem o TURBO solto)
   turbo: {
@@ -464,13 +538,22 @@ const DEGRAUS = {
   curva: { raio: [90], corredor: { valores: LARGURAS_DO_CORREDOR } },
   funil: { comprimento: [120], largura: { valores: LARGURAS_DO_FUNIL } },
   salao: { largura: [130], comprimento: [180] },
-  bifurcacao: { comprimento: [200], ilha: [40] },
+  salao_pinos: { largura: [130], comprimento: [180] },   // (degrau 5 = 820 e 10 = 1820: os máximos)
+  // (ILHA, 04/12, pedido do usuário: "o mesmo comprimento e largura máximos do que o
+  // Pinos" — a ilha até 1820 de comprido e a parte larga — a ilha + os 2 caminhos de
+  // 110 × GARGALO — até ~820: a ilha até 540. Só a barra do editor para aí; a
+  // pista salva ou o código com mais continua com o dela — o limite do bloco e a
+  // tabela do código não mudaram)
+  bifurcacao: { comprimento: { valores: [...Array.from({ length: 8 }, (_, i) => 300 + 200 * i), 1820] },
+                ilha: { valores: [...Array.from({ length: 13 }, (_, i) => 40 + 40 * i), 540] } },
   roleta: { raio: [70], voltas: [50], folga: [0.2] },
   canhao: { distancia: [100] },
   funil3d: { mira: [25], raio: [100] },   // (TAMANHO DA BACIA, 03/12, pedido do usuário: "o Funil 3D menor" — 300, 400, 500, 600; o 600 de sempre é o padrão)
   turbo_solto: { comprimento: [160], largura: [60, 68], forca: [4] },
   bumper: { raio: [10], forca: [2] },
   caixa: { lado: [10] },
+  // (a PORTA, 07/12: um degrau para cada largura de corredor — a largura + 20, de parede a parede)
+  porta: { comprimento: { valores: LARGURAS_DO_CORREDOR.map((w) => w + 20) }, espessura: { valores: [10, 16, 24] } },   // (GROSSURA: fina, média, grossa)
 };
 for (const [tipo, lista] of Object.entries(DEGRAUS)) {
   const def = BLOCOS[tipo];
@@ -517,12 +600,20 @@ export function blocoNovo(tipo, id, x = 0, y = 0, giro = 0) {
 // Conexões: entradas[] e saidas[] ({p, t, W}); a maioria tem uma de cada; a
 // DIVISÃO tem 2 saídas e a JUNÇÃO, 2 entradas. (entrada/saida = a 1ª de cada)
 const cache = new Map();
+// os trechos em que o S da largura pode passar para o bloco seguinte (04/12)
+const PASSA_O_S = new Set(["reta", "curva", "ligacao"]);
 // larguraDeEntrada: a largura de quem vem antes (encaixado); se for outra,
 // o bloco começa com ela e afunila até a dele (ver Tartaruga.transicao)
-export function geometriaDoBloco(tipo, params, quantas = 1000, larguraDeEntrada = null) {
+// segue: o S que o bloco de antes não terminou ({W0, W, L, feito}; ver
+// Tartaruga.transicao e PASSA_O_S) — só vale se este bloco é um trecho e a
+// largura dele é a do fim desse S. passa: o bloco SEGUINTE é um trecho da mesma
+// largura (só então o S pode passar para ele; senão é encurtado, como sempre).
+export function geometriaDoBloco(tipo, params, quantas = 1000, larguraDeEntrada = null, segue = null, passa = false) {
   const p = parametrosDoBloco(tipo, params), def = BLOCOS[tipo];
   const W0 = def.inverso || def.semEntrada || def.solto || !("corredor" in p) || !(larguraDeEntrada > 0) || Math.abs(larguraDeEntrada - p.corredor) < 1 ? null : Math.round(larguraDeEntrada);
-  const chave = `${tipo}|${quantas}|${W0}|${JSON.stringify({ ...p, giro: 0 })}`;
+  if (!W0 || !PASSA_O_S.has(tipo) || !segue || Math.abs(segue.W - p.corredor) >= 1) segue = null;
+  passa = !!(passa && PASSA_O_S.has(tipo));
+  const chave = `${tipo}|${quantas}|${W0}|${segue ? `${segue.W0},${segue.L},${segue.feito}` : ""}|${passa ? 1 : 0}|${JSON.stringify({ ...p, giro: 0 })}`;
   if (cache.has(chave)) return cache.get(chave);
   let g;
   if (def.inverso) g = inverter(geometriaDoBloco(def.inverso, params, quantas));
@@ -542,18 +633,25 @@ export function geometriaDoBloco(tipo, params, quantas = 1000, larguraDeEntrada 
       for (let i = 1; i < cm.length; i++) caber += Math.hypot(cm[i][0] - cm[i - 1][0], cm[i][1] - cm[i - 1][1]);
       caber *= 0.95;
     }
-    if (W0) t.transicao(W0, caber);
+    // (o S que veio de antes e não termina aqui, sem trecho depois para continuar:
+    // recomeça da largura que chegou e termina dentro deste bloco, como sempre)
+    if (segue && !passa && segue.L - segue.feito > caber) segue = null;
+    if (segue) t.continuarTransicao(segue);
+    else if (W0) t.transicao(W0, caber, passa);
     if (!def.semEntrada && !def.solto) t.comecarBordas();
     def.aplicar(t, p, { quantas });
     const W = p.corredor ?? 160;
     g = t.pronta(def.nome);
     g.entradas = def.semEntrada || def.solto ? [] : [{ p: [0, 0], t: 0, W }];
     g.saidas = def.final || def.solto || def.semSaida ? [] : [{ p: [...t.p], t: t.t, W: t.W }, ...t.saidasExtras];
+    if (t.alvo && g.saidas[0] && passa) g.saidas[0].segue = { W0: t.alvo.W0, W: t.alvo.W, L: t.alvo.L, feito: t.alvo.feito };
   }
   g.entrada = g.entradas[0] || null; g.saida = g.saidas[0] || null;
   // (sem piso, como o TURBO solto, o BUMPER e a CAIXA: a caixa vem da peça)
-  if (!g.zonas.length && (g.turbos.length || (g.bumpers || []).length || (g.caixas || []).length || (g.saidasDePortal || []).length)) {
+  if (!g.zonas.length && (g.turbos.length || (g.bumpers || []).length || (g.caixas || []).length || (g.saidasDePortal || []).length || (g.botoes || []).length || (g.portas || []).length)) {
     const pts = g.turbos.flatMap((x) => x.poligono);
+    for (const u of g.botoes || []) pts.push(...contornoDoBotao(u));
+    for (const q of g.portas || []) pts.push(...contornoDaPorta({ ...q, eixo: [0, 1] }));
     for (const s of g.saidasDePortal || []) pts.push(...contornoDaSaidaDePortal(s));
     for (const u of g.bumpers || []) pts.push([u.centro[0] - u.raio, u.centro[1] - u.raio], [u.centro[0] + u.raio, u.centro[1] + u.raio]);
     for (const c of g.caixas || []) pts.push(...cantosDaCaixa(c));
@@ -574,6 +672,15 @@ export const LARGURA_DA_SAIDA_DE_PORTAL = 160;
 export function contornoDaSaidaDePortal(s, W = LARGURA_DA_SAIDA_DE_PORTAL) {
   const r = W / 2 + 10;
   return Array.from({ length: 16 }, (_, i) => [s.centro[0] + Math.cos((i * Math.PI) / 8) * r, s.centro[1] + Math.sin((i * Math.PI) / 8) * r]);
+}
+// BOTÃO + PORTA (07/12): o raio do botão (fixo) e a grossura da porta (a de uma parede grossa)
+export const BOTAO = { raio: 26 };
+export const PORTA = { espessura: 16 };
+export const contornoDoBotao = (u) => Array.from({ length: 16 }, (_, i) => [u.centro[0] + Math.cos((i * Math.PI) / 8) * u.raio, u.centro[1] + Math.sin((i * Math.PI) / 8) * u.raio]);
+// o retângulo da porta (centro, eixo = a direção do comprimento, comprimento); deslize = quanto já andou
+export function contornoDaPorta(q, deslize = 0) {
+  const [ex, ey] = q.eixo, h = q.comprimento / 2, e = (q.espessura || PORTA.espessura) / 2, cx = q.centro[0] + ex * deslize, cy = q.centro[1] + ey * deslize;
+  return [[cx - ex * h + ey * e, cy - ey * h - ex * e], [cx + ex * h + ey * e, cy + ey * h - ex * e], [cx + ex * h - ey * e, cy + ey * h + ex * e], [cx - ex * h - ey * e, cy - ey * h + ex * e]];
 }
 // O contorno do BUMPER (para escolher no editor e ver se encosta em outro bloco)
 const contornoDoBumper = (u) => Array.from({ length: 16 }, (_, i) => [u.centro[0] + Math.cos((i * Math.PI) / 8) * u.raio, u.centro[1] + Math.sin((i * Math.PI) / 8) * u.raio]);
@@ -694,7 +801,7 @@ export function montarPista(definicao, { quantas = 1000, lados = true, campo = 0
   if (!finais.length) erros.push({ texto: "Falta o Final.", semFinal: true });   // (só isso: pedido do usuário, 30/11; semFinal: o TESTE deixa rodar assim — 01/12)
   if (finais.length > 1) erros.push({ texto: "Só pode haver uma chegada: o Final: Reta ou o Final: Arco.", bloco: finais[1].id });
   const pista = { nome: (definicao && definicao.nome) || "Pista", tema: (definicao && definicao.tema) || TEMA_DE_CIMA, modo: "cima",
-                  paredes: [], ladoDasParedes: [], blocoDaParede: [], blocoDoPiso: [], blocoDoPoste: [], blocoDoObstaculo: [], postes: [], zonas: [], pisos: [], obstaculos: [], turbos: [], rotores: [], canhoes: [], funis: [], bumpers: [], caixas: [], arco: null, blocos: [], caminho: [], portais: [], saidasDePortal: [] };
+                  paredes: [], ladoDasParedes: [], blocoDaParede: [], blocoDoPiso: [], blocoDoPoste: [], blocoDoObstaculo: [], postes: [], zonas: [], pisos: [], obstaculos: [], turbos: [], rotores: [], canhoes: [], funis: [], bumpers: [], caixas: [], arco: null, blocos: [], caminho: [], portais: [], saidasDePortal: [], botoes: [], portas: [] };
   const info = new Map(), chaoDosBlocos = new Map();
   // As conexões de cada bloco e as LIGAÇÕES: uma saída exatamente numa entrada
   // de outro bloco ([quem sai, quem entra, saída, entrada])
@@ -711,11 +818,39 @@ export function montarPista(definicao, { quantas = 1000, lados = true, campo = 0
     }
   });
   // a largura de quem chega na 1ª entrada (para o funil da transição)
-  const larguraQueChega = new Map();
+  const larguraQueChega = new Map(), sQueChega = new Map();
   for (const [a, b, i, j] of ligacoes) if (j === 0) larguraQueChega.set(b, conexoes.get(a).saidas[i].W);
+  // o S que não terminou num trecho passa para o seguinte (04/12; ver
+  // PASSA_O_S): segue os encaixes a partir de cada trecho, na ordem dos blocos
+  const proximo = new Map();
+  for (const [a, b, i, j] of ligacoes) if (i === 0 && j === 0) proximo.set(a, b);
+  const porId = new Map(blocos.map((b) => [b.id, b]));
+  // (só passa se quem vem depois é um trecho da mesma largura — ele continua o
+  // S — ou um FINAL, que cresce o que precisar para terminar o S antes da linha;
+  // a Junção, o Canhão... afunilam do jeito deles: medido na Pista Cuzona, uma
+  // Junção recebendo 580 derrubava muito mais, 404 → 152 chegaram)
+  const passaDe = (b) => {
+    const n = porId.get(proximo.get(b.id));
+    if (!n || !PASSA_O_S.has(b.tipo)) return false;
+    if (BLOCOS[n.tipo] && BLOCOS[n.tipo].final) return true;
+    if (!PASSA_O_S.has(n.tipo)) return false;
+    const pn = parametrosDoBloco(n.tipo, n.params), pb = parametrosDoBloco(b.tipo, b.params);
+    return Math.abs(pn.corredor - pb.corredor) < 1;
+  };
+  for (const b0 of blocos) {
+    let b = b0, voltas = 0;
+    while (b && PASSA_O_S.has(b.tipo) && voltas++ < blocos.length) {
+      let g;
+      try { g = geometriaDoBloco(b.tipo, b.params, quantas, larguraQueChega.get(b.id), sQueChega.get(b.id), passaDe(b)); } catch (erro) { break; }
+      const s = g.saidas[0], n = proximo.get(b.id);
+      if (!s || !s.segue || n === undefined || sQueChega.has(n)) break;
+      larguraQueChega.set(n, s.W); sQueChega.set(n, s.segue);
+      b = porId.get(n);
+    }
+  }
   for (const b of blocos) {
     let g;
-    try { g = geometriaDoBloco(b.tipo, b.params, quantas, larguraQueChega.get(b.id)); } catch (erro) { erros.push({ texto: `Não consegui montar ${nomeDoBloco(b.tipo)}.`, bloco: b.id }); continue; }
+    try { g = geometriaDoBloco(b.tipo, b.params, quantas, larguraQueChega.get(b.id), sQueChega.get(b.id), passaDe(b)); } catch (erro) { erros.push({ texto: `Não consegui montar ${nomeDoBloco(b.tipo)}.`, bloco: b.id }); continue; }
     const T = transformacao(b), P = T.ponto, D = T.dir;
     const z0 = pista.zonas.length, formas = [];
     for (const z of g.zonas) {
@@ -748,6 +883,14 @@ export function montarPista(definicao, { quantas = 1000, lados = true, campo = 0
     // PORTAL: o Azul (o portão) e o Rosa (no ar); a ligação vem depois de todos
     if (g.portal) { const p = parametrosDoBloco(b.tipo, b.params); pista.portais.push({ bloco: b.id, numero: p.numero, canal: p.canal, linha: [...P(g.portal.linha.slice(0, 2)), ...P(g.portal.linha.slice(2))], centro: P(g.portal.centro), dir: D(g.portal.dir), W: g.portal.W, fundo: PORTAL.fundo, saida: -1 }); }
     for (const s of g.saidasDePortal || []) { const p = parametrosDoBloco(b.tipo, b.params); pista.saidasDePortal.push({ bloco: b.id, canal: p.canal, velocidade: p.velocidade / 100, centro: P(s.centro), dir: D(s.dir), W: LARGURA_DA_SAIDA_DE_PORTAL, azuis: [], altura: PORTAL.altura, tunel: PORTAL.tunel, quedaPassos: PORTAL.quedaPassos }); formas.push(contornoDaSaidaDePortal(pista.saidasDePortal.at(-1))); }
+    // BOTÃO + PORTA (07/12): o par vem depois de todos, pelo número
+    for (const u of g.botoes || []) { const p = parametrosDoBloco(b.tipo, b.params), bo = { bloco: b.id, numero: p.numero, centro: P(u.centro), raio: u.raio, porta: -1 }; pista.botoes.push(bo); formas.push(contornoDoBotao(bo)); }
+    for (const q of g.portas || []) {
+      const p = parametrosDoBloco(b.tipo, b.params), eixo = D([0, 1]), c = P(q.centro), h = q.comprimento / 2;
+      const po = { bloco: b.id, numero: p.numero, centro: c, eixo, comprimento: q.comprimento, lado: q.lado >= 0 ? 1 : -1, espessura: q.espessura || PORTA.espessura,
+                   a: [c[0] - eixo[0] * h, c[1] - eixo[1] * h], b: [c[0] + eixo[0] * h, c[1] + eixo[1] * h], botao: -1 };
+      pista.portas.push(po); formas.push(contornoDaPorta(po));
+    }
     if (ehComeco(b.tipo)) {
       // A largada: a caixa local (a grade das bolinhas) + o giro e o lugar
       pista.largada = { ...g.largada, x: T.x, y: T.y, giro: T.angulo };
@@ -776,6 +919,13 @@ export function montarPista(definicao, { quantas = 1000, lados = true, campo = 0
     s.azuis.sort((x, y) => x - y);
     if (!s.azuis.length) avisos.push({ texto: "Saída de portal sem portal azul.", bloco: s.bloco, livre: true });
   }
+  // BOTÃO + PORTA (07/12): cada botão abre a porta do MESMO número (só uma; o
+  // editor não deixa repetir). Sem par = aviso (o botão não faz nada; a porta fica parada)
+  for (const [i, u] of pista.botoes.entries()) {
+    const k = pista.portas.findIndex((q) => q.numero === u.numero && q.botao < 0);
+    if (k >= 0) { u.porta = k; pista.portas[k].botao = i; } else avisos.push({ texto: `Botão ${u.numero}: falta a porta.`, bloco: u.bloco });
+  }
+  for (const q of pista.portas) if (q.botao < 0) avisos.push({ texto: `Porta ${q.numero}: falta o botão.`, bloco: q.bloco });
   // (com erro a pista não corre, mas o editor continua desenhando tudo o que
   // dá: antes, sem o FINAL, os blocos sumiam da tela — visto em 28/11)
   const seguinte = new Map();  // o 1º encaixe de cada saída (o caminho segue a 1ª saída)
@@ -814,6 +964,17 @@ export function montarPista(definicao, { quantas = 1000, lados = true, campo = 0
   }
   // (encontros: false = sem abrir — o editor, arrastando, quando a conta é pesada; ver reanalisarRapido)
   { const t0 = performance.now(); pista.paredesTiradas = encontros ? abrirEncontros(pista) : []; pista.msDosEncontros = encontros ? performance.now() - t0 : 0; }
+  // BOTÃO NA PAREDE (07/12, pedido do usuário: "se parte dele for na parede, ser
+  // um desenho de cima"): o botão que encosta numa parede (depois dos encontros)
+  // fica marcado e a corrida desenha ele chapado, por cima da parede
+  for (const u of pista.botoes) {
+    const lim = u.raio + ESPESSURA / 2;
+    u.naParede = pista.paredes.some(([x1, y1, x2, y2]) => {
+      const dx = x2 - x1, dy = y2 - y1, L = dx * dx + dy * dy, t = L ? Math.max(0, Math.min(1, ((u.centro[0] - x1) * dx + (u.centro[1] - y1) * dy) / L)) : 0;
+      const ex = x1 + dx * t - u.centro[0], ey = y1 + dy * t - u.centro[1];
+      return ex * ex + ey * ey < lim * lim;
+    });
+  }
   const pontos = pista.blocos.flatMap((b) => b.formas.flat()).concat(pista.paredes.flatMap(([a, b, c, d]) => [[a, b], [c, d]]));
   pista.caixa = pontos.length ? caixaDe(pontos) : { x1: -500, y1: -300, x2: 500, y2: 300 };
   if (campo && (pista.caixa.x2 - pista.caixa.x1 > campo || pista.caixa.y2 - pista.caixa.y1 > campo)) {
@@ -856,7 +1017,7 @@ export function montarPista(definicao, { quantas = 1000, lados = true, campo = 0
 // Canhão, Funil 3D — ficam com as paredes delas; dentro de uma delas continua
 // sendo "um dentro do outro").
 // (03/12, pedido do usuário: "retas/curvas/ligações grudadas no Final abram por trás ou do lado dele": o Final também)
-export const BLOCOS_DO_ENCONTRO = new Set(["reta", "curva", "zigue", "funil", "salao", "bifurcacao", "divisao", "juncao", "ligacao", "turbo", "final", "arco"]);
+export const BLOCOS_DO_ENCONTRO = new Set(["reta", "curva", "zigue", "funil", "salao", "salao_pinos", "bifurcacao", "divisao", "juncao", "ligacao", "turbo", "final", "arco"]);
 const MARGEM_DO_ENCONTRO = 10;
 const CELULA_DO_ENCONTRO = 400;
 function abrirEncontros(pista) {

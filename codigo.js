@@ -47,7 +47,7 @@ const COORDENADA_MAXIMA = 200000;         // igual a pistas_personalizadas.py
 
 // ---------- As tabelas do FORMATO 1 (nunca mudam) ----------
 const TIPOS_1 = ["comeco", "final", "reta", "curva", "zigue", "funil", "salao", "bifurcacao", "arco", "divisao", "juncao",
-                 "roleta", "canhao", "funil3d", "turbo_solto", "bumper", "caixa", "turbo", "ligacao", "comeco_reto", "portal", "portal_saida"];   // (ligacao: 01/12, peça nova no fim; comeco_reto: 02/12; portal e portal_saida: 02/12, formato 6)
+                 "roleta", "canhao", "funil3d", "turbo_solto", "bumper", "caixa", "turbo", "ligacao", "comeco_reto", "portal", "portal_saida", "salao_pinos", "botao", "porta"];   // (botao e porta: 07/12, o BOTÃO + PORTA, só do 6 para cima)   // (ligacao: 01/12, peça nova no fim; comeco_reto: 02/12; portal e portal_saida: 02/12, formato 6; salao_pinos: 04/12, o Salão de pinos novo — ver PARAMETROS_6)
 const TEMAS_1 = ["classico", "vulcanico", "gelo", "floresta", "espacial", "neon", "praia", "natal"];   // (praia: 30/11; natal: 02/12 — versão antiga lê como Clássico)
 // [id, mín., máx., passo, padrão] ou [id, [opções], padrão] — cópia de
 // cima/blocos.js em 29/11 (formato 1)
@@ -97,7 +97,14 @@ const PARAMETROS_4 = { ...PARAMETROS_3, comeco: [...PARAMETROS_3.comeco, ["compr
 // TIPOS_1). Só sai no 6 quando a pista tem portal; senão continua no 5 ou
 // menor (o programa antigo, com um 6, diz "atualize o programa").
 const PARAMETROS_6 = { ...PARAMETROS_4, portal: [["numero", 1, 999, 1, 1], ["canal", 1, 999, 1, 1], ["corredor", 80, 600, 10, 160]],
-                       portal_saida: [["canal", 1, 999, 1, 1], ["velocidade", 20, 100, 10, 50]] };   // (padrão 50: 02/12, pedido do usuário — era 60; o formato 6 ainda não foi lançado)
+                       portal_saida: [["canal", 1, 999, 1, 1], ["velocidade", 20, 100, 10, 50]],
+                       // (04/12: o SALÃO DE PINOS NOVO, peça nova no fim — só ela; nenhum código de antes muda.
+                       // Como o portal, só sai do 6 para cima: o programa de antes, com ele, diz "atualize")
+                       salao_pinos: [["largura", 300, 820, 10, 560], ["comprimento", 200, 1820, 10, 1100], ["entrada", 100, 600, 10, 240], ["saida", 100, 800, 10, 260],
+                                     ["corredor", 80, 600, 10, 160], ["pinos", [1, 0], 1]],
+                       // (07/12: o BOTÃO + PORTA, peças novas no fim — como o Salão de pinos, só do 6 para cima)
+                       botao: [["numero", 1, 999, 1, 1]],
+                       porta: [["numero", 1, 999, 1, 1], ["comprimento", 60, 820, 10, 180], ["espessura", 10, 24, 2, 16], ["lado", [1, -1], 1]] };   // (padrão 50: 02/12, pedido do usuário — era 60; o formato 6 ainda não foi lançado)
 // FORMATO 7 (03/12, o TAMANHO DE 1 BOLINHA: Reta, Curva, Ligação e Afunilado
 // até 40 de largura): o 6 (o código curto, AS MESMAS TABELAS) — o valor abaixo
 // da barra já é guardado inteiro (escreverParametros5, "fora da barra"). O
@@ -109,7 +116,7 @@ const PARAMETROS_6 = { ...PARAMETROS_4, portal: [["numero", 1, 999, 1, 1], ["can
 // codificador aritmético — ver "FORMATO 8" mais abaixo. Novidade depois (peça
 // ou barra nova) = entra nas tabelas como sempre; mudar o jeito de guardar = formato 9.
 const TABELAS = { 1: PARAMETROS_1, 2: PARAMETROS_2, 3: PARAMETROS_3, 4: PARAMETROS_4, 5: PARAMETROS_4, 6: PARAMETROS_6, 7: PARAMETROS_6, 8: PARAMETROS_6 };
-const temPortal = (blocos) => blocos.some((b) => b.tipo === "portal" || b.tipo === "portal_saida");
+const temPortal = (blocos) => blocos.some((b) => b.tipo === "portal" || b.tipo === "portal_saida" || b.tipo === "salao_pinos" || b.tipo === "botao" || b.tipo === "porta");   // (e o Salão novo, 04/12, e o Botão + Porta, 07/12: só nas tabelas do 6)
 const CORREDOR_DO_FORMATO_6 = 80, FIM_DO_AFUNILADO_DO_FORMATO_6 = 60;
 // (03/12: também o FUNIL 3D MENOR — bacia abaixo de 600, guardada inteira "fora da barra" como o corredor fino)
 const temCorredorFino = (blocos) => blocos.some((b) => (b.params.corredor ?? Infinity) < CORREDOR_DO_FORMATO_6 ||

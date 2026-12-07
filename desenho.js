@@ -14,7 +14,7 @@
 // As cores vêm dos temas atuais (temas.js). Só desenho: a física não muda.
 // Tudo que é experimento fica em VISUAL (o laboratório deixa mexer).
 
-import { BEIRADA, ESPESSURA, ESCALA, PASSO, RAIO, alturaDoQuique, alturaNoAr, emCimaDoPiso, sorteador } from "./fisica.js";
+import { BEIRADA, ELEVACAO_DO_CANHAO, ESPESSURA, ESCALA, PASSO, RAIO, alturaDoQuique, alturaNoAr, emCimaDoPiso, sorteador } from "./fisica.js";
 import { PORTAL } from "./tartaruga.js";
 const TUNEL_DO_PORTAL = PORTAL.tunel;
 // CHOQUE NO AR, PARA VER (02/12, pedido do usuário: com 1000 bolinhas e 2
@@ -30,6 +30,11 @@ export const PUXAO_DA_BOCA = 0.25;
 const CHOQUE_DESTAQUES = 8, CHOQUE_ALFA_COMUNS = 0.7, CHOQUE_ADIANTE = 8;
 import { TEMAS, TEMA_PADRAO } from "./temas.js";
 import { adesivoDaSkin, adesivosDeImagem, brilhoDeSub, luzDaBolinha } from "./bolinhas.js";
+// ARTE EXTERNA (04/12, Test-Branch): imagens opcionais do artista no lugar do
+// desenho de código (ver cima/arte.js; sem imagem = o desenho de sempre)
+import { ARTE, arteDe, arteEscura, arteNoTamanho, padraoDaArte, versaoDaArte } from "./arte.js";
+// (uma textura da arte, escurecida em poucos degraus — t: 0 embaixo, 1 em cima)
+const arteNaAltura = (ctx, c, t, ate = 0.45) => padraoDaArte(ctx, arteEscura(c, Math.round((1 - Math.max(0, Math.min(1, t))) * 4) / 4 * ate));
 const RAIO_DO_BRILHO = 2.2;   // o brilho da skin 5 em volta da bolinha (× o raio; era 3 até 02/12, o usuário pediu menor)
 
 // VISUAL APROVADO pelo usuário (Etapa 1; revisão de 28/11): é a referência
@@ -602,10 +607,14 @@ function preparar(d) {
   const { pista, visual: v } = d, p = paletaDoTema(v.tema), k = v.camera;
   const L = [Math.cos((v.luz * Math.PI) / 180), Math.sin((v.luz * Math.PI) / 180)];
   d.paleta = p; d.L = L;
+  // ARTE EXTERNA: as imagens que o tema tem agora (null = desenho de código)
+  d.versaoDaArte = versaoDaArte();
+  d.arte = {};
+  for (const nome of Object.keys(ARTE)) d.arte[nome] = arteDe(v.tema, nome);
   d.texturaDoChao = textura(v.chao, p);
-  d.texturaDoCenario = texturaDoChaoDoTema(v.tema) || texturaDoCenario(v.cenario);
-  d.manchasDoChao = manchasDoChaoDoTema(v.tema);
-  d.corDoCenario = corMediaDoCenario(`${v.tema}|${v.cenario}`, d.texturaDoCenario, d.manchasDoChao) || p.terreno;
+  d.texturaDoCenario = d.arte.chao || texturaDoChaoDoTema(v.tema) || texturaDoCenario(v.cenario);
+  d.manchasDoChao = d.arte.chao ? null : manchasDoChaoDoTema(v.tema);
+  d.corDoCenario = corMediaDoCenario(`${v.tema}|${v.cenario}|${d.arte.chao ? d.versaoDaArte : ""}`, d.texturaDoCenario, d.manchasDoChao) || p.terreno;
   d.padroesDoChao = null;
   // (todos no MESMO sentido — 02/12, ENCONTRO DE PISTAS: o chão é pintado num
   // caminho só, e dois pisos de sentidos contrários se sobrepondo se anulam:
@@ -680,16 +689,25 @@ function preparar(d) {
   // O topo de um pino (feito uma vez por tamanho)
   d.topos = new Map();
 }
+// (04/12, pedido do usuário: os pinos pequenos do Salão novo, raio 4, sem o aro
+// do topo; os de sempre têm raio 8 ou mais)
+const PINO_SEM_ARO = 6;
 function topoDoPoste(d, r) {
   const chave = Math.round(r);
   if (d.topos.has(chave)) return d.topos.get(chave);
   const p = d.paleta, T = Math.ceil(r * 2 + 4) * 4, c = document.createElement("canvas");
   c.width = c.height = T;
   const g = c.getContext("2d"), R = T / 2 - 2;
+  if (d.arte && d.arte.pino) {   // ARTE EXTERNA: a imagem recortada no círculo
+    g.save(); g.beginPath(); g.arc(T / 2, T / 2, R, 0, Math.PI * 2); g.clip();
+    g.drawImage(arteNoTamanho(g, d.arte.pino, R * 2), T / 2 - R, T / 2 - R, R * 2, R * 2); g.restore();
+    d.topos.set(chave, c);
+    return c;
+  }
   const grad = g.createRadialGradient(T * 0.38, T * 0.36, 1, T / 2, T / 2, R);
   grad.addColorStop(0, css(misturar(p.posteTopo, BRANCO, 0.35))); grad.addColorStop(0.7, css(p.posteTopo)); grad.addColorStop(1, css(misturar(p.posteTopo, PRETO, 0.25)));
   g.fillStyle = grad; g.beginPath(); g.arc(T / 2, T / 2, R, 0, Math.PI * 2); g.fill();
-  g.strokeStyle = css(p.posteMeio, 0.8); g.lineWidth = T * 0.06; g.beginPath(); g.arc(T / 2, T / 2, R * 0.62, 0, Math.PI * 2); g.stroke();
+  if (r >= PINO_SEM_ARO) { g.strokeStyle = css(p.posteMeio, 0.8); g.lineWidth = T * 0.06; g.beginPath(); g.arc(T / 2, T / 2, R * 0.62, 0, Math.PI * 2); g.stroke(); }
   d.topos.set(chave, c);
   return c;
 }
@@ -745,6 +763,22 @@ export const CENARIO_LISO = { de: 0.45, ate: 0.25 };
 // (ladrilhos, guardados, sombras, atlas, fotos, topos) viram 0 × 0 na hora:
 // a placa de vídeo devolve a memória já, sem esperar o navegador limpar.
 // As texturas do tema são de todas as pistas e ficam.
+// A ARTE mudou (imagem chegou, foi trocada ou tirada): refaz o que foi guardado
+// pronto (ladrilhos, fotos, topos) com a arte nova. Só acontece quando um
+// arquivo muda na pasta CORRIDA/arte — nunca durante uma corrida normal.
+function refazerComArte(d) {
+  const zerar = (c) => { if (c && c.width !== undefined) { c.width = 0; c.height = 0; } };
+  for (const m of [d.ladrilhos, d.ladrilhosFixos]) if (m) { for (const t of m.values()) zerar(t.canvas); m.clear(); }
+  d.ladrilhosFixos = null; d.niveisGuardados = null;
+  if (d.turbosGuardados) { for (const e of d.turbosGuardados.values()) for (const c of e.fases) zerar(c); d.turbosGuardados.clear(); d.pixelsDosTurbos = 0; }
+  if (d.fotos) { for (const f of d.fotos.values()) zerar(f && f.canvas); d.fotos.clear(); }
+  if (d.topos) { for (const c of d.topos.values()) zerar(c); }
+  preparar(d);
+}
+// Os padrões do piso (a arte "piso" ou a textura de código)
+function padraoDoPiso(ctx, d) {
+  return d.arte && d.arte.piso ? padraoDaArte(ctx, d.arte.piso) : ctx.createPattern(d.texturaDoChao, "repeat");
+}
 export function liberarDesenho(d) {
   if (!d || d.liberado) return;
   d.liberado = true;
@@ -759,6 +793,7 @@ export function desenharQuadro(d, ctx, cam, w, h, dpr, sim, fracao, agora, antes
   const { pista, visual: v, paleta: p, L } = d;
   // (só para medir o custo de cada parte: d.pular = Set de nomes; vazio = tudo)
   const pula = d.pular || NADA;
+  if (d.versaoDaArte !== versaoDaArte()) refazerComArte(d);
   const vx = -v.lateral, vy = -v.camera, alto = (h2) => [vx * h2, vy * h2];
   d.novosDoQuadro = NOVOS_POR_QUADRO; d.inicioDoQuadro = performance.now();   // (ver desenharLadrilhos)
   // (as telas dos ladrilhos que saíram no quadro anterior podem ser reaproveitadas agora — ver ladrilho)
@@ -789,9 +824,9 @@ export function desenharQuadro(d, ctx, cam, w, h, dpr, sim, fracao, agora, antes
     if (!d.padroesDoChao || d.padroesDoChao.ctx !== ctx) {
       const manchas = d.manchasDoChao && ctx.createPattern(d.manchasDoChao, "repeat");
       if (manchas) manchas.setTransform(new DOMMatrix().rotateSelf(0, 0, GIRO_DAS_MANCHAS));
-      d.padroesDoChao = { ctx, base: ctx.createPattern(d.texturaDoCenario, "repeat"), manchas };
+      d.padroesDoChao = { ctx, base: d.arte && d.arte.chao ? padraoDaArte(ctx, d.arte.chao) : ctx.createPattern(d.texturaDoCenario, "repeat"), manchas };
     }
-    ctx.fillStyle = d.padroesDoChao.base;
+    ctx.fillStyle = d.arte && d.arte.chao ? padraoDaArte(ctx, d.arte.chao) : d.padroesDoChao.base;
     ctx.fillRect(vis.x1 - 600, vis.y1 - 600, vis.x2 - vis.x1 + 1200, vis.y2 - vis.y1 + 1200);
     if (d.padroesDoChao.manchas) {
       ctx.fillStyle = d.padroesDoChao.manchas;
@@ -840,11 +875,23 @@ export function desenharQuadro(d, ctx, cam, w, h, dpr, sim, fracao, agora, antes
   // BUMPER e CAIXA: as laterais (embaixo das bolinhas; o topo vem depois)
   const agoraNaFisica = (sim.passos || 0) + fracao;
   desenharBumpers(ctx, pista, sim, d, alto, agoraNaFisica, vis, "lado");
-  desenharCaixas(ctx, pista, sim, alto, vis, "lado");
+  desenharCaixas(ctx, pista, sim, alto, vis, "lado", d);
+  // BOTÃO + PORTA: o botão (no chão, por cima das paredes) e a lateral da porta
+  if (pista.botoes && pista.botoes.length) desenharBotoes(ctx, pista, sim, alto, agoraNaFisica, vis, null, !!d.numerosDosBotoes);
+  if (pista.portas && pista.portas.length) desenharPortas(ctx, pista, sim, alto, fracao, vis, "lado");
   for (const b of sim.bolinhas) {
     if (!b.viva) continue;
     const x = b.ax + (b.x - b.ax) * fracao, y = b.ay + (b.y - b.ay) * fracao;
-    if (x < vis.x1 - folga || x > vis.x2 + folga || y < vis.y1 - folga || y > vis.y2 + folga) continue;
+    if (x < vis.x1 - folga || x > vis.x2 + folga || y < vis.y1 - folga || y > vis.y2 + folga) {
+      // NO AR (04/12, feedback de jogadores: a bolinha do canhão sumia com o chão
+      // dela abaixo da borda da tela): ela é desenhada até ~altura px acima do
+      // chão — a folga cresce com a altura máxima do voo, só para o lado em que
+      // o desenho sobe (conta de 4 números, só para quem está fora da tela)
+      if (!b.voo) continue;
+      const H = (b.voo.altura || 0) + ELEVACAO_DO_CANHAO + RAIO * 2, hx = vx * H, hy = vy * H;
+      if (x < vis.x1 - folga - Math.max(0, hx) || x > vis.x2 + folga + Math.max(0, -hx) ||
+          y < vis.y1 - folga - Math.max(0, hy) || y > vis.y2 + folga + Math.max(0, -hy)) continue;
+    }
     if (b.voo) { voando.push([b, x, y]); continue; }  // (CANHÃO: no ar, vai por cima de tudo)
     // FUNIL 3D: no cano não aparece (só a descida no buraco, logo no começo)
     if (b.tubo) { if (sim.passos + fracao - b.tubo.inicio < 16) caindoNoBuraco.push(b); continue; }
@@ -989,8 +1036,11 @@ export function desenharQuadro(d, ctx, cam, w, h, dpr, sim, fracao, agora, antes
   }
   rotores.forEach((r, i) => { if (!r.caiu) comTremor(ctxDoRotor[i], r.bloco, () => desenharRotor(ctxDoRotor[i], r, d, fracao, alto, "topo")); });
   desenharBumpers(ctx, pista, sim, d, alto, agoraNaFisica, vis, "topo");
-  desenharCaixas(ctx, pista, sim, alto, vis, "topo");
-  if (sim.pedacos && sim.pedacos.length) desenharPedacos(ctx, sim, fracao, agoraNaFisica, alto, vis);
+  desenharCaixas(ctx, pista, sim, alto, vis, "topo", d);
+  if (pista.portas && pista.portas.length) desenharPortas(ctx, pista, sim, alto, fracao, vis, "topo", !!d.numerosDosBotoes);
+  // (o BOTÃO NA PAREDE: chapado, visto de cima, por cima da parede e das bolinhas — 07/12)
+  if (pista.botoes && pista.botoes.some((u) => u.naParede)) desenharBotoes(ctx, pista, sim, alto, agoraNaFisica, vis, d.visual.parede, !!d.numerosDosBotoes);
+  if (sim.pedacos && sim.pedacos.length) desenharPedacos(ctx, sim, fracao, agoraNaFisica, alto, vis, d);
   if (pista.arco) desenharArco(ctx, pista.arco, d, alto);
   // CANHÃO: o cano por cima do fim do canal (quem está dentro fica escondido)
   // e o clarão na boca logo depois de um disparo
@@ -1189,8 +1239,17 @@ function desenharPortais(ctx, d, alto, agora, vis, parte, caidos, queda, zoom) {
       }
       ctx.closePath();
     };
+    const arteDoPortal = d.arte && (sai ? d.arte.portal_saida : d.arte.portal_entrada);
     const face = (lado, op) => {
       const du = lado * D;
+      if (arteDoPortal) {   // ARTE EXTERNA: a imagem em pé, no plano da face (o canto de cima à esquerda)
+        const [ox, oy] = alto(MEIO + RV);
+        ctx.save(); ctx.globalAlpha = op * alfa;
+        ctx.transform(n[0], n[1], -lx, -ly, c[0] + u[0] * du - n[0] * RV + ox, c[1] + u[1] * du - n[1] * RV + oy);
+        ctx.drawImage(arteNoTamanho(ctx, arteDoPortal, RV * 2), 0, 0, RV * 2, sai ? RV * 2 : RV);
+        ctx.restore();
+        return;
+      }
       ctx.fillStyle = cor; ctx.strokeStyle = cor;
       anel(du, 1); ctx.globalAlpha = 0.25 * op * alfa; ctx.fill();
       ctx.save(); ctx.clip(); ctx.lineWidth = lw * 0.7;
@@ -1239,6 +1298,8 @@ function desenharTopoDasParedes(ctx, d, paredes, obstaculos) {
   // feito uma vez por tema e guardado; vai nos ladrilhos (nada por quadro)
   const listras = TEMAS[v.tema] && TEMAS[v.tema].listras;
   if (listras) ctx.strokeStyle = padraoDasListras(ctx, v.tema, listras);
+  const arteDoTopo = d.arte && d.arte.parede ? padraoDaArte(ctx, d.arte.parede) : null;
+  if (arteDoTopo) ctx.strokeStyle = arteDoTopo;
   caminhoDasParedes(ctx, paredes, tx, ty); ctx.stroke();
   if (obstaculos.length) {
     for (const o of obstaculos) {
@@ -1248,10 +1309,12 @@ function desenharTopoDasParedes(ctx, d, paredes, obstaculos) {
                                          x1 + (x2 - x1) * (0.5 + L[0] * 0.5), y1 + (y2 - y1) * (0.5 + L[1] * 0.5));
       g.addColorStop(0, css(misturar(p.paredeTopo, BRANCO, 0.08))); g.addColorStop(1, css(misturar(p.paredeTopo, PRETO, 0.28)));
       ctx.beginPath(); o.forEach((q, i) => (i ? ctx.lineTo(q[0] + tx, q[1] + ty) : ctx.moveTo(q[0] + tx, q[1] + ty))); ctx.closePath();
-      ctx.fillStyle = g; ctx.fill();
+      ctx.fillStyle = arteDoTopo || g; ctx.fill();
     }
   }
-  // um fio na cor de borda do tema no meio do topo (o "acabamento" da parede)
+  // um fio na cor de borda do tema no meio do topo (o "acabamento" da parede;
+  // com a arte do topo trocada, a imagem é o topo inteiro: sem o fio)
+  if (arteDoTopo) { if (p.brilho) { ctx.lineWidth = ESPESSURA + 10; ctx.strokeStyle = p.brilho; caminhoDasParedes(ctx, paredes, tx, ty); ctx.stroke(); } return; }
   ctx.lineWidth = Math.max(1.2, ESPESSURA * 0.22);
   ctx.strokeStyle = css(p.paredeBorda, 0.55);
   caminhoDasParedes(ctx, paredes, tx - 0.6, ty - 0.6); ctx.stroke();
@@ -1277,8 +1340,16 @@ function desenharFunis(ctx, d, janela, alto) {
     if (!janela || perto(janela, X - R, Y - R, X + R, Y + R, 120)) {
       ctx.save();
       ctx.beginPath(); ctx.arc(X, Y, R - ESPESSURA / 2, 0, Math.PI * 2); ctx.clip();
+      // ARTE EXTERNA no piso: a imagem primeiro e a profundidade por cima (um degradê
+      // escuro com a mesma curva dos anéis; a imagem é opaca e cobriria os anéis)
+      if (d.arte.piso) {
+        ctx.fillStyle = padraoDoPiso(ctx, d); ctx.beginPath(); ctx.arc(X, Y, R, 0, Math.PI * 2); ctx.fill();
+        const fundo = ctx.createRadialGradient(X, Y, f.buraco, X, Y, R);
+        for (let i = 0; i <= 10; i++) { const r = f.buraco + ((R - f.buraco) * i) / 10; fundo.addColorStop(i / 10, css(PRETO, 0.04 + 0.42 * (profundidadeNoFunil(f, r) / FUNDO_DO_FUNIL))); }
+        ctx.fillStyle = fundo; ctx.fill();
+      }
       // os anéis, mais escuros quanto mais fundos (de fora para dentro)
-      const N = 22;
+      const N = d.arte.piso ? -1 : 22;
       for (let i = 0; i <= N; i++) {
         const r = R - ((R - f.buraco) * i) / N, t = profundidadeNoFunil(f, r) / FUNDO_DO_FUNIL;
         ctx.fillStyle = css(misturar(p.chao, PRETO, 0.04 + 0.42 * t));
@@ -1292,7 +1363,7 @@ function desenharFunis(ctx, d, janela, alto) {
       ctx.fillStyle = luz; ctx.beginPath(); ctx.arc(X, Y, R, 0, Math.PI * 2); ctx.fill();
       // o material do chão e a "rampa" junto da parede, por cima dos anéis
       ctx.beginPath(); ctx.arc(X, Y, R, 0, Math.PI * 2);
-      ctx.fillStyle = ctx.createPattern(d.texturaDoChao, "repeat"); ctx.fill();
+      if (!d.arte.piso) { ctx.fillStyle = padraoDoPiso(ctx, d); ctx.fill(); }
       ctx.globalCompositeOperation = "multiply";
       for (const t of TRACOS_DA_RAMPA) { ctx.lineWidth = t.largura; ctx.strokeStyle = `rgb(${t.cor.map(Math.round).join(", ")})`; ctx.stroke(); }
       ctx.globalCompositeOperation = "source-over";
@@ -1343,14 +1414,14 @@ function desenharBocaDoCano(ctx, d, f, janela, alto) {
   // a lateral do cano (empilhada: mais escura embaixo)
   for (let h = 0; h < ALTURA_DA_BOCA; h += 1) {
     const [ox, oy] = alto(h);
-    ctx.fillStyle = css(misturar(p.posteLado, p.posteTopo, (h / ALTURA_DA_BOCA) * 0.3));
+    ctx.fillStyle = d.arte && d.arte.cano ? arteNaAltura(ctx, d.arte.cano, h / ALTURA_DA_BOCA, 0.4) : css(misturar(p.posteLado, p.posteTopo, (h / ALTURA_DA_BOCA) * 0.3));
     caminhoDaBoca(ctx, f, 7, ox, oy); ctx.fill();
   }
   const [tx, ty] = alto(ALTURA_DA_BOCA);
   // a borda de cima (com a luz de cima à esquerda)
   const anel = ctx.createLinearGradient(x + tx - (r + 7), y + ty - (r + 7), x + tx + (r + 7), y + ty + (r + 7));
   anel.addColorStop(0, css(misturar(p.posteTopo, BRANCO, 0.3))); anel.addColorStop(1, css(misturar(p.posteTopo, PRETO, 0.25)));
-  ctx.fillStyle = anel; caminhoDaBoca(ctx, f, 7, tx, ty); ctx.fill();
+  ctx.fillStyle = d.arte && d.arte.cano ? padraoDaArte(ctx, d.arte.cano) : anel; caminhoDaBoca(ctx, f, 7, tx, ty); ctx.fill();
   // a parede de dentro (escura em cima, onde a câmera vê o lado de dentro) e o fundo
   ctx.save();
   caminhoDaBoca(ctx, f, -1, tx, ty); ctx.clip();
@@ -1372,7 +1443,9 @@ function desenharCanosDosFunis(ctx, d, janela, alto) {
     const [x1, y1] = f.centro, [x2, y2] = f.boca;
     if (janela && !perto(janela, x1, y1, x2, y2, 200)) continue;
     ctx.lineCap = "round";
-    for (const [largura, cor] of [[56, css(misturar(p.paredeLado, PRETO, 0.35))], [44, css(p.paredeLado)], [14, css(misturar(p.paredeTopo, BRANCO, 0.1), 0.5)]]) {
+    const cano = d.arte && d.arte.cano;   // ARTE EXTERNA: a textura do cano (3 tons: borda, corpo e brilho)
+    for (const [largura, cor] of cano ? [[56, padraoDaArte(ctx, arteEscura(cano, 0.45))], [44, padraoDaArte(ctx, cano)], [14, "rgba(255, 255, 255, 0.18)"]]
+                                      : [[56, css(misturar(p.paredeLado, PRETO, 0.35))], [44, css(p.paredeLado)], [14, css(misturar(p.paredeTopo, BRANCO, 0.1), 0.5)]]) {
       ctx.lineWidth = largura; ctx.strokeStyle = cor;
       ctx.beginPath(); ctx.moveTo(x1 + ox, y1 + oy - (largura === 14 ? 10 : 0)); ctx.lineTo(x2 + ox, y2 + oy - (largura === 14 ? 10 : 0)); ctx.stroke();
     }
@@ -1399,7 +1472,7 @@ function desenharPlataforma(d, ctx, zoom, pula, janela) {
   // um fio de luz na borda e o piso por cima
   if (!pula.has("lateral")) for (let i = 4; i >= 1; i--) {
     ctx.save(); ctx.translate((cx * i) / 4, (cy * i) / 4);
-    encherPiso(ctx, pisos, css(misturar(p.lateral, p.chao, (4 - i) * 0.07)));
+    encherPiso(ctx, pisos, d.arte.lateral ? padraoDaArte(ctx, arteEscura(d.arte.lateral, 0.12 + i * 0.08)) : css(misturar(p.lateral, p.chao, (4 - i) * 0.07)));
     ctx.restore();
   }
   if (!pula.has("piso")) {
@@ -1411,7 +1484,7 @@ function desenharPlataforma(d, ctx, zoom, pula, janela) {
   if (!pula.has("textura")) {
   ctx.save();
   caminhoDosPisos(ctx, pisos);
-  ctx.fillStyle = ctx.createPattern(d.texturaDoChao, "repeat"); ctx.fill();
+  ctx.fillStyle = padraoDoPiso(ctx, d); ctx.fill();
   ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = BEIRADA * 2; ctx.stroke();
   ctx.restore();
   }
@@ -1429,13 +1502,13 @@ function desenharPlataforma(d, ctx, zoom, pula, janela) {
   // A chegada (no piso)
   // (com folga de 80: as 4 faixas passam ~64 da linha; sem ela, de zoom perto a faixa
   // sumia quando só a linha saía da tela — o usuário, 03/12)
-  if (pista.chegada && so === undefined && (!janela || perto(janela, ...pista.chegada, 80))) desenharFaixasDaChegada(ctx, pista.chegada, pista.chegadaAtras);
+  if (pista.chegada && so === undefined && (!janela || perto(janela, ...pista.chegada, 80))) desenharFaixasDaChegada(ctx, pista.chegada, pista.chegadaAtras, d.arte.chegada);
   // As laterais das paredes, das pedras e dos pinos (empilhadas: dá o volume)
   const passo = Math.max(1, 1.2 / Math.max(0.2, zoom) / Math.max(0.15, Math.hypot(vx, vy)));
   ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.lineWidth = v.larguraParede || ESPESSURA;
   for (let a = 0; a < (pula.has("paredesLado") ? 0 : v.parede); a += passo) {
     const t = a / Math.max(1, v.parede), [ox, oy] = alto(a);
-    ctx.strokeStyle = css(misturar(p.paredeLado, p.paredeTopo, t * 0.35));
+    ctx.strokeStyle = d.arte.parede_lado ? padraoDaArte(ctx, arteEscura(d.arte.parede_lado, t < 0.5 ? 0.4 : 0.25)) : css(misturar(p.paredeLado, p.paredeTopo, t * 0.35));
     caminhoDasParedes(ctx, paredes, ox, oy); ctx.stroke();
     if (obstaculos && obstaculos.length) {
       ctx.fillStyle = ctx.strokeStyle;
@@ -1444,7 +1517,7 @@ function desenharPlataforma(d, ctx, zoom, pula, janela) {
   }
   for (let a = 0; a < (pula.has("postesLado") ? 0 : v.poste); a += passo) {
     const t = a / Math.max(1, v.poste), [ox, oy] = alto(a);
-    ctx.fillStyle = css(misturar(p.posteLado, p.posteTopo, t * 0.3));
+    ctx.fillStyle = d.arte.pino_lado ? arteNaAltura(ctx, d.arte.pino_lado, t, 0.35) : css(misturar(p.posteLado, p.posteTopo, t * 0.3));
     ctx.beginPath();
     for (const [x, yy, r] of postes) { ctx.moveTo(x + ox + r, yy + oy); ctx.arc(x + ox, yy + oy, r, 0, Math.PI * 2); }
     ctx.fill();
@@ -1964,7 +2037,7 @@ function desenharTurbos(ctx, lista, agora, vis, d) {
     const [x, y] = t.origem, m = t.comprimento + t.largura;
     if (x + m < vis.x1 || x - m > vis.x2 || y + m < vis.y1 || y - m > vis.y2) continue;
     if (d && d.pisos && ctx.canvas && ctx.getTransform && turboNoChao(ctx, t, agora, d)) continue;
-    desenharUmTurbo(ctx, t, agora);
+    desenharUmTurbo(ctx, t, agora, undefined, d.arte);
   }
 }
 // O TURBO NO CHÃO, GUARDADO (01/12, pedido do usuário: era o pior jeito — cada
@@ -2032,7 +2105,7 @@ function pintarTurboNoChao(g, t, d, fase) {
   g.save();
   caminhoDosPisos(g, d.pisos.filter((_, i) => perto(caixa, d.caixasDosPisos[i].x1, d.caixasDosPisos[i].y1, d.caixasDosPisos[i].x2, d.caixasDosPisos[i].y2)));
   g.clip();
-  desenharUmTurbo(g, t, 0, fase);
+  desenharUmTurbo(g, t, 0, fase, d.arte);
   g.restore();
   const paredes = (d.pista.paredes || []).filter(([a1, b1, a2, b2]) => perto(caixa, a1, b1, a2, b2));
   if (paredes.length) {
@@ -2056,11 +2129,14 @@ function pintarTurboNoChao(g, t, d, fase) {
 // antes as setas andavam e o turbo era recortado e pintado de novo a cada quadro
 export const TURBO_LUZ = { fases: 3, ms: 350 };   // (01/12: 120 → 250 → 350 ms por troca, pedidos do usuário: "muito rápido", "um pouco mais lento ainda")
 const faseDoTurbo = (agora) => Math.floor(agora / TURBO_LUZ.ms) % TURBO_LUZ.fases;
-function desenharUmTurbo(ctx, t, agora, fase = faseDoTurbo(agora)) {   // (save no começo, restore no fim)
+function desenharUmTurbo(ctx, t, agora, fase = faseDoTurbo(agora), arte = null) {   // (save no começo, restore no fim)
   {
     ctx.save();
     const [x, y] = t.origem, L = t.comprimento, W = t.largura, f = Math.max(4, Math.min(11, W * 0.12, L * 0.12)), r = Math.min(14, W * 0.2);
     ctx.translate(x, y); ctx.rotate(t.angulo); ctx.translate(0, -W / 2);
+    // ARTE EXTERNA: a imagem do turbo esticada no retângulo (as 3 fases da luz, se houver)
+    const img = arte && ((fase === 1 && arte.turbo_2) || (fase === 2 && arte.turbo_3) || arte.turbo);
+    if (img) { ctx.drawImage(arteNoTamanho(ctx, img, L), 0, 0, L, W); ctx.restore(); return; }
     // a moldura (metal escuro, com um fio claro na beirada de cima e escuro na de baixo)
     ctx.beginPath(); caminhoArredondado(ctx, 0, 0, L, W, r);
     ctx.fillStyle = "rgba(150, 158, 175, 0.55)"; ctx.fill();
@@ -2127,7 +2203,7 @@ function desenharBumpers(ctx, pista, sim, d, alto, agora, vis, parte) {
     if (parte === "lado") {
       for (let h = 0; h < ALTURA_DO_BUMPER; h += 2) {
         const [ox, oy] = alto(h);
-        ctx.fillStyle = css(misturar(p.paredeLado, p.paredeTopo, (h / ALTURA_DO_BUMPER) * 0.35));
+        ctx.fillStyle = d.arte && d.arte.bumper_lado ? arteNaAltura(ctx, d.arte.bumper_lado, h / ALTURA_DO_BUMPER, 0.4) : css(misturar(p.paredeLado, p.paredeTopo, (h / ALTURA_DO_BUMPER) * 0.35));
         ctx.beginPath(); ctx.arc(x + ox, y + oy, R, 0, Math.PI * 2); ctx.fill();
       }
       return;
@@ -2138,6 +2214,11 @@ function desenharBumpers(ctx, pista, sim, d, alto, agora, vis, parte) {
       g.addColorStop(0, `rgba(244, 114, 182, ${0.55 * aceso})`); g.addColorStop(1, "rgba(244, 114, 182, 0)");
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R * 1.9, 0, Math.PI * 2); ctx.fill();
     }
+    if (d.arte && d.arte.bumper) {   // ARTE EXTERNA: a imagem no círculo (o brilho da batida continua)
+      ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, R * k, 0, Math.PI * 2); ctx.clip();
+      ctx.drawImage(arteNoTamanho(ctx, d.arte.bumper, R * k * 2), cx - R * k, cy - R * k, R * k * 2, R * k * 2); ctx.restore();
+      return;
+    }
     ctx.fillStyle = css(p.paredeTopo); ctx.beginPath(); ctx.arc(cx, cy, R * k, 0, Math.PI * 2); ctx.fill();
     ctx.lineWidth = Math.max(1.5, R * 0.06); ctx.strokeStyle = css(p.paredeBorda, 0.7); ctx.stroke();
     ctx.fillStyle = css(misturar([236, 72, 153], BRANCO, 0.15 + 0.55 * aceso)); ctx.beginPath(); ctx.arc(cx, cy, R * 0.68 * k, 0, Math.PI * 2); ctx.fill();
@@ -2146,10 +2227,114 @@ function desenharBumpers(ctx, pista, sim, d, alto, agora, vis, parte) {
     ctx.fillStyle = "rgba(255, 255, 255, 0.85)"; ctx.beginPath(); ctx.arc(cx, cy, R * 0.18 * k, 0, Math.PI * 2); ctx.fill();
   }));
 }
+// BOTÃO + PORTA (07/12, esboço aprovado pelo usuário): os dois em ÂMBAR (o azul e
+// o rosa são do Portal). O botão é um disco baixo com o número: aceso (com
+// brilho) até ser apertado; apertado, afunda e fica escuro, com uma onda de luz
+// logo depois. A porta é uma parede âmbar da altura das peças (como as pás da
+// Roleta), com as faixas escuras de "tábua" e o número em cima; escorrega com a
+// física (a posição é a da física, com a fração do passo). Leve: poucos
+// caminhos por peça e só as que aparecem na tela.
+export const COR_DO_BOTAO = [255, 176, 32], COR_DO_BOTAO_APAGADO = [122, 76, 0];
+const ALTURA_DO_BOTAO = 4, ONDA_DO_BOTAO = 36;   // (passos da onda de luz depois de apertado)
+// naParede: null = os botões do CHÃO (o desenho com lateral, antes das bolinhas);
+// um número = os botões que encostam numa parede, CHAPADOS (sem lateral, como
+// vistos de cima) na altura da parede, depois das bolinhas
+// comNumero: só no Teste do Editor (na corrida, sem números — como os portais; 07/12)
+function desenharBotoes(ctx, pista, sim, alto, agora, vis, naParede, comNumero = false) {
+  const chapado = naParede !== null;
+  pista.botoes.forEach((u, i) => { if (!!u.naParede === chapado) comTremor(ctx, u.bloco, () => {
+    const est = sim.botoes && sim.botoes[i];
+    if (est && est.caiu) return;
+    const [x, y] = u.centro, R = u.raio;
+    if (x + R + 60 < vis.x1 || x - R - 60 > vis.x2 || y + R + 60 < vis.y1 || y - R - 60 > vis.y2) return;
+    const t = est && est.apertado !== null ? agora - est.apertado : null, h = chapado ? naParede : t === null ? ALTURA_DO_BOTAO : ALTURA_DO_BOTAO * 0.25;
+    const [ox, oy] = alto(h), cx = x + ox, cy = y + oy;
+    if (chapado) {
+      // a borda escura (um anel), sem lateral; apertado = a face escura
+      ctx.fillStyle = css(misturar(COR_DO_BOTAO_APAGADO, PRETO, 0.3)); ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
+    } else {
+      // a base (anel escuro) no chão, a lateral e a face de cima
+      ctx.fillStyle = "rgba(0, 0, 0, 0.35)"; ctx.beginPath(); ctx.arc(x, y, R + 4, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = css(misturar(COR_DO_BOTAO_APAGADO, PRETO, 0.3)); ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.fill();
+    }
+    if (t === null) {
+      const g = ctx.createRadialGradient(cx, cy, R * 0.5, cx, cy, R * 1.8);
+      g.addColorStop(0, "rgba(255, 176, 32, 0.45)"); g.addColorStop(1, "rgba(255, 176, 32, 0)");
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R * 1.8, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = css(t === null ? COR_DO_BOTAO : COR_DO_BOTAO_APAGADO); ctx.beginPath(); ctx.arc(cx, cy, R * 0.84, 0, Math.PI * 2); ctx.fill();
+    if (t === null) { ctx.fillStyle = "rgba(255, 255, 255, 0.35)"; ctx.beginPath(); ctx.ellipse(cx - R * 0.25, cy - R * 0.3, R * 0.32, R * 0.18, -0.5, 0, Math.PI * 2); ctx.fill(); }
+    if (comNumero) {
+      ctx.fillStyle = t === null ? "rgba(59, 38, 0, 0.95)" : "rgba(217, 176, 112, 0.8)";
+      ctx.font = `700 ${Math.round(R * (u.numero > 99 ? 0.62 : u.numero > 9 ? 0.8 : 0.95))}px system-ui, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(String(u.numero), cx, cy + R * 0.06);
+    }
+    if (t !== null && t < ONDA_DO_BOTAO) {
+      const k = t / ONDA_DO_BOTAO;
+      ctx.lineWidth = 4; ctx.strokeStyle = `rgba(255, 176, 32, ${1 - k})`; ctx.beginPath(); ctx.arc(cx, cy, R + 6 + k * R * 2.2, 0, Math.PI * 2); ctx.stroke();
+    }
+  }); });
+}
+// os 4 cantos da porta, já escorregada `deslize` px (a mesma conta de contornoDaPorta em blocos.js)
+function cantosDaPortaNoDesenho(q, deslize) {
+  const [ex, ey] = q.eixo, h = q.comprimento / 2, e = q.espessura / 2, cx = q.centro[0] + ex * deslize, cy = q.centro[1] + ey * deslize;
+  return [[cx - ex * h + ey * e, cy - ey * h - ex * e], [cx + ex * h + ey * e, cy + ey * h - ex * e], [cx + ex * h - ey * e, cy + ey * h + ex * e], [cx - ex * h - ey * e, cy - ey * h + ex * e]];
+}
+const deslizeDaPorta = (est, fracao) => (est ? est.anterior + (est.deslize - est.anterior) * fracao : 0);
+function desenharPortas(ctx, pista, sim, alto, fracao, vis, parte, comNumero = false) {
+  pista.portas.forEach((q, i) => comTremor(ctx, q.bloco, () => {
+    const est = sim.portas && sim.portas[i];
+    if (est && est.caiu) return;
+    const s = deslizeDaPorta(est, fracao), cx = q.centro[0] + q.eixo[0] * s, cy = q.centro[1] + q.eixo[1] * s, M = q.comprimento / 2 + 40;
+    if (cx + M < vis.x1 || cx - M > vis.x2 || cy + M < vis.y1 || cy - M > vis.y2) return;
+    const cantos = cantosDaPortaNoDesenho(q, s), caminho = (ox, oy) => { ctx.beginPath(); cantos.forEach(([x, y], k) => (k ? ctx.lineTo(x + ox, y + oy) : ctx.moveTo(x + ox, y + oy))); ctx.closePath(); };
+    if (parte === "lado") {
+      ctx.lineJoin = "round";
+      ctx.fillStyle = "rgba(0, 0, 0, 0.3)"; caminho(...alto(-3)); ctx.fill();   // (a sombra no chão)
+      for (let h = 0; h < ALTURA_DAS_PECAS; h += 2) { ctx.fillStyle = css(misturar(COR_DO_BOTAO_APAGADO, COR_DO_BOTAO, (h / ALTURA_DAS_PECAS) * 0.5)); caminho(...alto(h)); ctx.fill(); }
+      return;
+    }
+    const [ox, oy] = alto(ALTURA_DAS_PECAS);
+    ctx.fillStyle = css(COR_DO_BOTAO); caminho(ox, oy); ctx.fill();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = "rgba(122, 76, 0, 0.9)"; ctx.stroke();
+    // as faixas de "tábua" atravessando a porta
+    const [ex, ey] = q.eixo, n = Math.max(2, Math.round(q.comprimento / 40)), e = q.espessura / 2 - 2;
+    ctx.lineWidth = 3; ctx.strokeStyle = "rgba(0, 0, 0, 0.22)"; ctx.beginPath();
+    for (let k = 1; k < n; k++) { const f = -q.comprimento / 2 + (k * q.comprimento) / n, px = cx + ox + ex * f, py = cy + oy + ey * f; ctx.moveTo(px + ey * e, py - ex * e); ctx.lineTo(px - ey * e, py + ex * e); }
+    ctx.stroke();
+    if (comNumero) {
+      ctx.fillStyle = "rgba(59, 38, 0, 0.95)"; ctx.font = `700 ${Math.round(q.espessura * 0.9)}px system-ui, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(String(q.numero), cx + ox, cy + oy + 0.5);
+    }
+  }));
+}
+// BOTÃO + PORTA vistos de cima (editor, miniaturas e o teste 2D do editor
+// público): o botão âmbar com o número e a porta âmbar (no teste, com a
+// posição da física: sim e fracao)
+export function desenharBotoesEPortasSimples(g, p, z, sim = null, fracao = 0) {
+  (p.portas || []).forEach((q, i) => {
+    const est = sim && sim.portas && sim.portas[i];
+    if (est && est.caiu) return;
+    const c = cantosDaPortaNoDesenho(q, deslizeDaPorta(est, fracao));
+    g.beginPath(); c.forEach(([x, y], k) => (k ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath();
+    g.fillStyle = css(COR_DO_BOTAO); g.fill(); g.lineJoin = "round"; g.lineWidth = Math.max(2, 1.2 / z); g.strokeStyle = css(COR_DO_BOTAO_APAGADO); g.stroke();
+  });
+  (p.botoes || []).forEach((u, i) => {
+    const est = sim && sim.botoes && sim.botoes[i];
+    if (est && est.caiu) return;
+    const [x, y] = u.centro, R = Math.max(u.raio, 3 / z), ap = !!(est && est.apertado !== null);
+    g.fillStyle = "#59606f"; g.beginPath(); g.arc(x, y, R, 0, Math.PI * 2); g.fill();
+    g.fillStyle = css(ap ? COR_DO_BOTAO_APAGADO : COR_DO_BOTAO); g.beginPath(); g.arc(x, y, R * 0.8, 0, Math.PI * 2); g.fill();
+    if (R * z > 9 && u.numero !== undefined) {   // (a miniatura da biblioteca não tem número)
+      g.fillStyle = ap ? "rgba(217, 176, 112, 0.8)" : "#3b2600"; g.font = `700 ${Math.round(R * (u.numero > 99 ? 0.62 : u.numero > 9 ? 0.8 : 0.95))}px system-ui, sans-serif`;
+      g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(String(u.numero), x, y + R * 0.06);
+    }
+  });
+}
 // CAIXA (29/11): um caixote de madeira (tábuas e o "X" do reforço) com
 // relevo; quebrada, some (os pedaços são desenhados em desenharPedacos)
 const ALTURA_DA_CAIXA = 18, MADEIRA = [192, 132, 67], MADEIRA_ESCURA = [122, 74, 34];
-function desenharCaixas(ctx, pista, sim, alto, vis, parte) {
+function desenharCaixas(ctx, pista, sim, alto, vis, parte, d) {
   const lista = pista.caixas || [];
   lista.forEach((c, i) => comTremor(ctx, c.bloco, () => {
     if (sim.caixas && sim.caixas[i] && (sim.caixas[i].quebrou !== null || sim.caixas[i].caiu)) return;
@@ -2159,12 +2344,14 @@ function desenharCaixas(ctx, pista, sim, alto, vis, parte) {
     if (parte === "lado") {
       for (let a = 0; a < ALTURA_DA_CAIXA; a += 2) {
         const [ox, oy] = alto(a);
-        quadrado(ox, oy); ctx.fillStyle = css(misturar(MADEIRA_ESCURA, MADEIRA, (a / ALTURA_DA_CAIXA) * 0.4)); ctx.fill(); ctx.restore();
+        quadrado(ox, oy); ctx.fillStyle = d && d.arte && d.arte.caixa_lado ? arteNaAltura(ctx, d.arte.caixa_lado, a / ALTURA_DA_CAIXA, 0.4) : css(misturar(MADEIRA_ESCURA, MADEIRA, (a / ALTURA_DA_CAIXA) * 0.4)); ctx.fill(); ctx.restore();
       }
       return;
     }
     const [ox, oy] = alto(ALTURA_DA_CAIXA);
     quadrado(ox, oy);
+    const arteDaCaixa = d.arte && d.arte.caixa;
+    if (arteDaCaixa) { ctx.clip(); ctx.drawImage(arteNoTamanho(ctx, arteDaCaixa, h * 2), -h, -h, h * 2, h * 2); ctx.restore(); return; }   // ARTE EXTERNA
     ctx.fillStyle = css(MADEIRA); ctx.fill();
     ctx.lineWidth = Math.max(2, h * 0.08); ctx.strokeStyle = css(MADEIRA_ESCURA); ctx.stroke();
     // as tábuas e o reforço em X
@@ -2182,7 +2369,8 @@ function desenharCaixas(ctx, pista, sim, alto, vis, parte) {
 // (madeira com borda escura) e, no fim, o fade de 0,5 s; quem caiu fora do
 // piso encolhe e some (cai da pista)
 const ALTURA_DO_PEDACO = 8, VOO_DO_PEDACO = 60, FADE_DO_PEDACO = 30, QUEDA_DO_PEDACO = 40;
-function desenharPedacos(ctx, sim, fracao, agora, alto, vis) {
+function desenharPedacos(ctx, sim, fracao, agora, alto, vis, d) {
+  const arteTopo = d && d.arte && d.arte.caixa, arteLado = d && d.arte && (d.arte.caixa_lado || d.arte.caixa);
   for (const p of sim.pedacos) {
     let alfa = 1, esc = 1, sobe = 0;
     if (p.sumiu !== null) { alfa = 1 - (agora - p.sumiu) / FADE_DO_PEDACO; if (alfa <= 0) continue; }
@@ -2195,9 +2383,9 @@ function desenharPedacos(ctx, sim, fracao, agora, alto, vis) {
     const forma = (ox, oy) => { ctx.save(); ctx.translate(x + ox, y + oy); ctx.rotate(g); ctx.scale(esc, esc); ctx.beginPath(); p.forma.forEach(([a, b], i) => (i ? ctx.lineTo(a, b) : ctx.moveTo(a, b))); ctx.closePath(); };
     ctx.globalAlpha = Math.max(0, alfa);
     if (voando) { ctx.fillStyle = "rgba(0, 0, 0, 0.22)"; forma(0, 0); ctx.fill(); ctx.restore(); }
-    for (let a = 0; a < ALTURA_DO_PEDACO; a += 2) { const [ox, oy] = alto(a + sobe); forma(ox, oy); ctx.fillStyle = css(MADEIRA_ESCURA); ctx.fill(); ctx.restore(); }
+    for (let a = 0; a < ALTURA_DO_PEDACO; a += 2) { const [ox, oy] = alto(a + sobe); forma(ox, oy); ctx.fillStyle = arteLado ? padraoDaArte(ctx, arteEscura(arteLado, 0.45)) : css(MADEIRA_ESCURA); ctx.fill(); ctx.restore(); }
     const [ox, oy] = alto(ALTURA_DO_PEDACO + sobe);
-    forma(ox, oy); ctx.fillStyle = css(MADEIRA); ctx.fill();
+    forma(ox, oy); ctx.fillStyle = arteTopo ? padraoDaArte(ctx, arteTopo) : css(MADEIRA); ctx.fill();
     ctx.lineWidth = 2; ctx.strokeStyle = css(MADEIRA_ESCURA); ctx.lineJoin = "round"; ctx.stroke(); ctx.restore();
     ctx.globalAlpha = 1;
   }
@@ -2218,13 +2406,15 @@ function desenharRotor(ctx, r, d, fracao, alto, parte) {
   ctx.lineCap = "round"; ctx.lineWidth = r.espessura;
   if (parte === "lado") {
     for (let h = 0; h < ALTURA_DAS_PECAS; h += 2) {
-      const [ox, oy] = alto(h), cor = css(misturar(p.paredeLado, p.paredeTopo, (h / ALTURA_DAS_PECAS) * 0.35));
+      const [ox, oy] = alto(h), cor = d.arte && d.arte.parede_lado ? arteNaAltura(ctx, d.arte.parede_lado, h / ALTURA_DAS_PECAS, 0.4) : css(misturar(p.paredeLado, p.paredeTopo, (h / ALTURA_DAS_PECAS) * 0.35));
       ctx.strokeStyle = cor; ctx.fillStyle = cor; pecas(ox, oy);
     }
     return;
   }
   const [ox, oy] = alto(ALTURA_DAS_PECAS);
-  ctx.strokeStyle = css(p.paredeTopo); ctx.fillStyle = css(misturar(p.paredeTopo, BRANCO, 0.1)); pecas(ox, oy);
+  if (d.arte && d.arte.rotor) { ctx.strokeStyle = ctx.fillStyle = padraoDaArte(ctx, d.arte.rotor); }   // ARTE EXTERNA
+  else { ctx.strokeStyle = css(p.paredeTopo); ctx.fillStyle = css(misturar(p.paredeTopo, BRANCO, 0.1)); }
+  pecas(ox, oy);
   ctx.lineWidth = Math.max(1.2, r.espessura * 0.22); ctx.strokeStyle = css(p.paredeBorda, 0.6);
   ctx.beginPath(); ctx.arc(r.centro[0] + ox, r.centro[1] + oy, r.cubo * 0.55, 0, Math.PI * 2); ctx.stroke();
 }
@@ -2257,7 +2447,7 @@ function marcasDoPouso() {
 }
 function desenharPouso(d, ctx, c) {
   const L = c.velocidade * 30 * c.duracao, x = c.de[0] + c.dir[0] * L, y = c.de[1] + c.dir[1] * L;
-  const m = marcasDoPouso(), w = m.width * 0.62, h = m.height * 0.62;
+  const m = (d.arte && d.arte.pouso) || marcasDoPouso(), w = 640 * 0.62, h = 420 * 0.62;   // (a arte do pouso fica no mesmo tamanho)
   ctx.save();
   // (só no chão: recorta pelos pisos perto do pouso; a mancha começa logo
   // depois da beirada da plataforma, onde a bolinha bate primeiro)
@@ -2265,18 +2455,27 @@ function desenharPouso(d, ctx, c) {
   caminhoDosPisos(ctx, d.pisos.filter((_, i) => perto(caixa, d.caixasDosPisos[i].x1, d.caixasDosPisos[i].y1, d.caixasDosPisos[i].x2, d.caixasDosPisos[i].y2)));
   ctx.clip();
   ctx.translate(x, y); ctx.rotate(Math.atan2(c.dir[1], c.dir[0]));
-  ctx.drawImage(m, -60, -h / 2, w, h);
+  ctx.drawImage(d.arte && d.arte.pouso ? arteNoTamanho(ctx, m, w) : m, -60, -h / 2, w, h);
   ctx.restore();
 }
 // FINAL: ARCO: duas colunas altas e a faixa quadriculada por cima, ligando as duas
 function desenharArco(ctx, arco, d, alto) {
+  const arteColuna = d.arte && d.arte.arco_coluna;
   const p = d.paleta, H = Math.max(40, ALTURA_DAS_PECAS * 5), [ax, ay] = arco.a, [bx, by] = arco.b;
   for (let h = 0; h <= H; h += 2) {
     const [ox, oy] = alto(h);
-    ctx.fillStyle = css(misturar(p.paredeLado, p.paredeTopo, (h / H) * 0.5));
+    ctx.fillStyle = arteColuna ? arteNaAltura(ctx, arteColuna, h / H) : css(misturar(p.paredeLado, p.paredeTopo, (h / H) * 0.5));
     for (const [x, y] of [[ax, ay], [bx, by]]) { ctx.beginPath(); ctx.arc(x + ox, y + oy, 16, 0, Math.PI * 2); ctx.fill(); }
   }
   const [ox, oy] = alto(H), l = Math.hypot(bx - ax, by - ay), ux = (bx - ax) / l, uy = (by - ay) / l, n = Math.max(2, Math.round(l / 18)), q = l / n;
+  if (d.arte && d.arte.chegada) {   // ARTE EXTERNA: a faixa do alto com a imagem da chegada
+    const img = d.arte.chegada, w = (img.width * 18) / img.height;
+    ctx.save(); ctx.translate(ax + ox, ay + oy); ctx.rotate(Math.atan2(uy, ux));
+    ctx.beginPath(); ctx.rect(0, -9, l, 18); ctx.clip();
+    const red = arteNoTamanho(ctx, img, w);
+    for (let x = 0; x < l; x += w) ctx.drawImage(red, x, -9, w, 18);
+    ctx.restore();
+  } else
   for (let i = 0; i < n; i++) for (let j = 0; j < 2; j++) {
     ctx.fillStyle = (i + j) % 2 ? "#111114" : "#f4f4f5";
     const x = ax + ox + ux * q * i - uy * 9 * (j ? 1 : -1) * 0 , y = ay + oy + uy * q * i;
@@ -2285,7 +2484,7 @@ function desenharArco(ctx, arco, d, alto) {
     ctx.moveTo(x + px * sx, y + py * sx); ctx.lineTo(x + ux * q + px * sx, y + uy * q + py * sx);
     ctx.lineTo(x + ux * q + px * (sx + 1), y + uy * q + py * (sx + 1)); ctx.lineTo(x + px * (sx + 1), y + py * (sx + 1)); ctx.closePath(); ctx.fill();
   }
-  ctx.fillStyle = css(p.paredeTopo);
+  ctx.fillStyle = arteColuna ? padraoDaArte(ctx, arteColuna) : css(p.paredeTopo);
   for (const [x, y] of [[ax, ay], [bx, by]]) { ctx.beginPath(); ctx.arc(x + ox, y + oy, 16, 0, Math.PI * 2); ctx.fill(); }
 }
 // A LINHA DE CHEGADA: quadradinhos de ~16 px em FAIXAS. 4 FAIXAS (03/12, pedido
@@ -2294,9 +2493,18 @@ function desenharArco(ctx, arco, d, alto) {
 // (o mesmo desenho no jogo, no editor e no teste do público)
 // atras = o FINAL: ARCO (a linha no fim do chão): as faixas a mais vão para TRÁS,
 // em cima do chão dele, em vez de ficarem penduradas depois da linha (o usuário, 03/12)
-export function desenharFaixasDaChegada(ctx, [x1, y1, x2, y2], atras = false) {
+export function desenharFaixasDaChegada(ctx, [x1, y1, x2, y2], atras = false, arte = null) {
   const l = Math.hypot(x2 - x1, y2 - y1), n = Math.max(2, Math.round(l / 16)), ux = (x2 - x1) / l, uy = (y2 - y1) / l;
   const q = l / n, vx = -uy * q, vy = ux * q;
+  if (arte) {   // ARTE EXTERNA: a imagem cobre as 4 faixas e se repete ao longo da linha
+    const alt = 4 * q, y0 = (atras ? 0 : -3) * q, w = (arte.width * alt) / arte.height;
+    ctx.save(); ctx.translate(x1, y1); ctx.rotate(Math.atan2(uy, ux));
+    ctx.beginPath(); ctx.rect(0, y0, l, alt); ctx.clip();
+    const img = arteNoTamanho(ctx, arte, w);
+    for (let x = 0; x < l; x += w) ctx.drawImage(img, x, y0, w, alt);
+    ctx.restore();
+    return;
+  }
   // (k = a faixa: −1 = logo depois da linha, 0 = logo antes; vx/vy aponta para trás)
   // (no Arco as 4 ficam TODAS antes da linha, no chão: a que passava da ponta ficava
   // por cima da lateral da plataforma no 3D e parecia uma 2ª faixa embaixo — o usuário, 03/12)
@@ -2552,6 +2760,7 @@ function desenharMiniatura(g, p, paleta, z) {
   for (const f of p.funis || []) desenharFunilSimples(g, f, paleta, z);
   desenharSoltosSimples(g, p, paleta, z, false);
   desenharPortaisSimples(g, p, z);
+  desenharBotoesEPortasSimples(g, p, z);
   // (o TURBO solto, sozinho na miniatura: a seta dele)
   if (!p.pisos.length && p.turbos && p.turbos.length) {
     const t = p.turbos[0], [ox, oy] = t.origem, L = t.comprimento, w = t.largura;
@@ -2656,6 +2865,8 @@ function desenharCanhao(ctx, c, d, alto, disparo, parte = null, jaAmostrado = fa
   const escuro = (t) => css(misturar(misturar(p.paredeBorda, PRETO, 0.5), p.paredeBorda, t));
   const anel = (t) => css(misturar(misturar(p.paredeTopo, p.paredeBorda, 0.75), p.paredeTopo, Math.max(0, Math.min(1, t))));
   const fio = (k = 0) => css(misturar(p.paredeBorda, BRANCO, k));
+  // ARTE EXTERNA: a textura do metal da torre e da base (o volume continua das fatias)
+  const arteTorre = d.arte && d.arte.canhao, arteBase = (d.arte && d.arte.canhao_base) || arteTorre;
 
   // ---- O LANÇADOR (30/11, pedido do usuário: compacto, largo e blindado, sem cano comprido) ----
   // duas peças empilhadas fatia por fatia (de baixo para cima: uma cobre a outra certo):
@@ -2687,9 +2898,9 @@ function desenharCanhao(ctx, c, d, alto, disparo, parte = null, jaAmostrado = fa
   for (const h of [...alturas].sort((x, y) => x - y)) {
     const [ox, oy] = alto(h);
     em(ox, oy, () => {
-      if (h <= Hc) { ctx.fillStyle = escuro(0.35 + (h / Hc) * 0.4); carreta(ctx); ctx.fill(); }
-      if (h <= Hb) { ctx.fillStyle = metal(h / Hb); traseira(ctx, h); ctx.fill(); }
-      ctx.fillStyle = css(misturar(misturar(ferroBaixo, ferroAlto, 0.2 + 0.8 * (h / HL)), BRANCO, 0.04)); torre(ctx, h); ctx.fill();
+      if (h <= Hc) { ctx.fillStyle = arteBase ? arteNaAltura(ctx, arteBase, 0.3 * h / Hc, 0.6) : escuro(0.35 + (h / Hc) * 0.4); carreta(ctx); ctx.fill(); }
+      if (h <= Hb) { ctx.fillStyle = arteBase ? arteNaAltura(ctx, arteBase, h / Hb) : metal(h / Hb); traseira(ctx, h); ctx.fill(); }
+      ctx.fillStyle = arteTorre ? arteNaAltura(ctx, arteTorre, h / HL) : css(misturar(misturar(ferroBaixo, ferroAlto, 0.2 + 0.8 * (h / HL)), BRANCO, 0.04)); torre(ctx, h); ctx.fill();
       if (h === HL - CL) { ctx.strokeStyle = fio(0.25); ctx.lineWidth = 1.6; ctx.stroke(); }
       if (h === HL) { ctx.strokeStyle = fio(0.45); ctx.lineWidth = 1.4; ctx.stroke(); }
     });
@@ -2841,4 +3052,73 @@ export function desenharBandeira(g, x, y, cor, nome, acesa = true) {
     g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = acesa ? "#ffffff" : "rgba(226, 232, 240, 0.8)"; g.fillText(nome, bx + w / 2, by + 11);
   }
   g.restore();
+}
+
+// ---------- MODELOS DA ARTE EXTERNA (04/12, pedido do usuário) ----------
+// Uma imagem de cada espaço da arte (ver ARTE em cima/arte.js) com a cara que o
+// jogo desenha HOJE, no tamanho e na escala certos, para o artista ver e trocar.
+// Gerados uma vez para as pastas CORRIDA/arte/<tema>/ (enquanto o arquivo for
+// igual ao modelo, o programa o ignora e fica o desenho de código — ver
+// arte_disponivel em corrida.py). Só usado pela página que gera os modelos.
+export function modelosDaArte(tema) {
+  const v = { ...VISUAL_PADRAO, tema }, p = paletaDoTema(tema), t = TEMAS[tema] || {}, M = {};
+  const tela = (w, h, f) => { const c = document.createElement("canvas"); c.width = w; c.height = h; f(c.getContext("2d"), w, h); return c; };
+  const liso = (cor, T = 256) => tela(T, T, (g) => { g.fillStyle = cor; g.fillRect(0, 0, T, T); });
+  const dobro = (c) => tela(Math.min(2048, c.width * 2), Math.min(2048, c.height * 2), (g, w, h) => g.drawImage(c, 0, 0, w, h));
+  // a estrutura
+  M.chao = dobro(texturaDoChaoDoTema(tema) || texturaDoCenario(v.cenario));
+  M.piso = dobro(tela(256, 256, (g) => { g.fillStyle = css(p.chao); g.fillRect(0, 0, 256, 256); g.drawImage(textura(v.chao, p), 0, 0); }));
+  // (bengala doce: 2 px da imagem por px da pista, e a imagem com 2 listras inteiras de
+  // cada lado — assim ela emenda sem costura e fica do tamanho do jogo; 04/12, a de
+  // 256 px cortava a listra no meio e mostrava um "rasgo" na parede)
+  M.parede = t.listras ? tela(t.listras[2] * 4, t.listras[2] * 4, (g, w) => { g.scale(2, 2); g.fillStyle = padraoDasListras(g, tema, t.listras); g.fillRect(0, 0, w / 2, w / 2); }) : liso(css(p.paredeTopo));
+  M.parede_lado = liso(css(misturar(p.paredeLado, p.paredeTopo, 0.2)));
+  M.lateral = liso(css(misturar(p.lateral, p.chao, 0.1)));
+  // as peças
+  M.pino = topoDoPoste({ paleta: p, topos: new Map(), arte: {} }, 16);
+  M.pino_lado = liso(css(misturar(p.posteLado, p.posteTopo, 0.15)));
+  M.caixa = tela(256, 256, (g) => {
+    const h = 124; g.translate(128, 128);
+    g.beginPath(); caminhoArredondado(g, -h, -h, h * 2, h * 2, 6); g.fillStyle = css(MADEIRA); g.fill();
+    g.lineWidth = h * 0.08; g.strokeStyle = css(MADEIRA_ESCURA); g.stroke();
+    const b = h * 0.78;
+    g.lineWidth = h * 0.035; g.strokeStyle = css(MADEIRA_ESCURA, 0.55);
+    g.beginPath(); for (const f of [-0.33, 0.33]) { g.moveTo(-b, f * h * 1.5); g.lineTo(b, f * h * 1.5); } g.stroke();
+    g.lineWidth = h * 0.14; g.strokeStyle = css(misturar(MADEIRA, MADEIRA_ESCURA, 0.35));
+    g.beginPath(); g.moveTo(-b, -b); g.lineTo(b, b); g.moveTo(b, -b); g.lineTo(-b, b); g.stroke();
+    g.lineWidth = h * 0.1; g.strokeStyle = css(misturar(MADEIRA, BRANCO, 0.15), 0.9);
+    g.beginPath(); caminhoArredondado(g, -b, -b, b * 2, b * 2, 3); g.stroke();
+  });
+  M.caixa_lado = liso(css(misturar(MADEIRA_ESCURA, MADEIRA, 0.2)));
+  M.bumper = tela(256, 256, (g) => {
+    const R = 126, c = 128;
+    g.fillStyle = css(p.paredeTopo); g.beginPath(); g.arc(c, c, R, 0, Math.PI * 2); g.fill();
+    g.lineWidth = R * 0.06; g.strokeStyle = css(p.paredeBorda, 0.7); g.stroke();
+    g.fillStyle = css(misturar([236, 72, 153], BRANCO, 0.15)); g.beginPath(); g.arc(c, c, R * 0.68, 0, Math.PI * 2); g.fill();
+    g.lineWidth = R * 0.05; g.strokeStyle = "rgba(255, 255, 255, 0.55)"; g.beginPath(); g.arc(c, c, R * 0.5, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = "rgba(255, 255, 255, 0.85)"; g.beginPath(); g.arc(c, c, R * 0.18, 0, Math.PI * 2); g.fill();
+  });
+  M.bumper_lado = liso(css(misturar(p.paredeLado, p.paredeTopo, 0.2)));
+  ["turbo", "turbo_2", "turbo_3"].forEach((nome, fase) => { M[nome] = tela(480, 240, (g) => desenharUmTurbo(g, { origem: [0, 120], comprimento: 480, largura: 240, angulo: 0 }, 0, fase)); });
+  const portal = (cor, inteiro) => tela(512, inteiro ? 512 : 256, (g) => {
+    const R = 248, cy = inteiro ? 256 : 256;
+    const caminho = (r) => { g.beginPath(); if (inteiro) g.arc(256, cy, r, 0, Math.PI * 2); else { g.arc(256, cy, r, Math.PI, Math.PI * 2); g.closePath(); } };
+    caminho(R); g.globalAlpha = 0.25; g.fillStyle = cor; g.fill();
+    g.save(); caminho(R); g.clip(); g.strokeStyle = cor; g.lineWidth = 5;
+    for (let k = 1; k <= 4; k++) { caminho(R * k / 5); g.globalAlpha = k / 5; g.stroke(); }
+    g.restore();
+    caminho(R); g.globalAlpha = 1; g.strokeStyle = cor; g.lineWidth = 8; g.stroke();
+  });
+  M.portal_entrada = portal(COR_DO_PORTAL.azul, false);
+  M.portal_saida = portal(COR_DO_PORTAL.rosa, true);
+  const ferroBaixo = misturar(p.chao, PRETO, 0.4), ferroAlto = misturar(p.chao, BRANCO, 0.22);
+  M.canhao = liso(css(misturar(ferroAlto, BRANCO, 0.04)));
+  M.canhao_base = liso(css(ferroAlto));
+  M.chegada = tela(256, 128, (g) => { for (let i = 0; i < 8; i++) for (let k = 0; k < 4; k++) { g.fillStyle = (i + k) % 2 ? "#f4f4f5" : "#111114"; g.fillRect(i * 32, k * 32, 32, 32); } });
+  M.arco_coluna = liso(css(misturar(p.paredeLado, p.paredeTopo, 0.5)));
+  M.rotor = liso(css(p.paredeTopo));
+  M.cano = liso(css(p.paredeLado));
+  M.pouso = marcasDoPouso();
+  void ferroBaixo;
+  return M;
 }

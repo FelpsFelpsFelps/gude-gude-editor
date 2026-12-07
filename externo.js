@@ -24,7 +24,7 @@ import { ErroDeCodigo, TAMANHO_DO_AUTOR, TAMANHO_DO_NOME, codificar, lerPista, l
 import { VERSAO_DO_JOGO } from "./versao.js";
 import { distanciaNoCaminho, montarPista, podeTestar } from "./blocos.js";
 import { PASSO, RAIO, alturaDoQuique, alturaNoAr, criarSimulacao, largar, liberar, lugaresNoCheckpoint, passo } from "./fisica.js";
-import { VISUAL_PADRAO, criarDesenho, desenharBandeira, desenharFaixasDaChegada, desenharFunilSimples, desenharPortaisSimples, desenharQuadro, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
+import { VISUAL_PADRAO, criarDesenho, desenharBandeira, desenharBotoesEPortasSimples, desenharFaixasDaChegada, desenharFunilSimples, desenharPortaisSimples, desenharQuadro, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
 import { CORES } from "./bolinhas.js";
 // (a física — Rapier, ~1,5 MB — só é baixada ao abrir o TESTE: o site abre mais rápido)
 let RAPIER = null;
@@ -423,6 +423,7 @@ function desenharQuadroDoTeste(agora) {
     const fracao = teste.acumulado / PASSO, dpr = Math.min(2, window.devicePixelRatio || 1);
     if (teste.modo === "3d") {
       if (!teste.desenho) teste.desenho = criarDesenho(teste.pista, { ...VISUAL_PADRAO, tema: teste.pista.tema });
+      teste.desenho.numerosDosBotoes = true;   // (o teste do editor: com os números do Botão e Porta)
       desenharQuadro(teste.desenho, ctx, teste.cam, tela.width, tela.height, dpr, sim, fracao, agora);
     } else desenharSimples(sim, fracao, dpr, agora);
     desenharBandeirasDoTeste(sim, dpr);
@@ -486,6 +487,8 @@ function desenharSimples(sim, fracao, dpr, agora) {
   desenharSoltosSimples(ctx, { bumpers: p.bumpers, caixas: inteiras }, paleta, cam.zoom, false);
   // PORTAL (02/12): o Azul e o Rosa como no editor, sem a seta do Rosa (ela é só para montar)
   desenharPortaisSimples(ctx, p, cam.zoom, segundos, null, false);
+  // BOTÃO + PORTA (07/12): a porta escorrega com a física
+  desenharBotoesEPortasSimples(ctx, p, cam.zoom, sim, fracao);
   const agoraNaFisica = sim.passos + fracao;
   for (const pd of sim.pedacos || []) {
     if (pd.sumiu !== null || (pd.caiu !== null && agoraNaFisica - pd.caiu > 20)) continue;

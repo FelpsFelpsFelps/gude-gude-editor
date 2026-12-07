@@ -307,6 +307,18 @@ export function criarMundo(RAPIER, pista, { ajuste = AJUSTE_PADRAO } = {}) {
     }
     return { ...r, corpo, angulo: 0, anterior: 0 };
   });
+  // BOTÃO + PORTA (07/12): a porta é um corpo CINEMÁTICO (uma cápsula da
+  // grossura dela); parada até o botão do mesmo número ser apertado, depois
+  // escorrega (ver PORTA e moverPortas). Só existe na pista que tem porta: as
+  // outras ficam exatamente como antes.
+  sim.botoes = (pista.botoes || []).map((u, i) => ({ ...u, i, apertado: null }));
+  sim.portas = (pista.portas || []).map((q) => {
+    const corpo = mundo.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(m(q.centro[0]), m(q.centro[1]))
+      .setRotation(Math.atan2(q.eixo[1], q.eixo[0]) - Math.PI / 2));
+    mundo.createCollider(RAPIER.ColliderDesc.capsule(m(Math.max(1, q.comprimento / 2 - q.espessura / 2)), m(q.espessura / 2))
+      .setRestitution(a.quiqueParede).setFriction(0.1), corpo);
+    return { ...q, corpo, inicio: null, deslize: 0, anterior: 0, passos: Math.max(1, Math.round(PORTA_ANDA.segundos / PASSO)) };
+  });
   sim.canhoes = pista.canhoes || [];
   sim.funis = pista.funis || [];
   sim.temPinosNoFunil = sim.funis.some((f) => f.pinos && f.pinos.length);
@@ -491,7 +503,16 @@ function cruzou(ax, ay, x, y, [px, py, qx, qy]) {
 // parede, até `forca` m/s² encostada nela (medido com 1.000 bolinhas, ver
 // STATUS.md: a faixa 65 virava um "V" e fazia fila no meio; 25 = "U").
 // AINDA EM TESTE. ligada = false desliga (para comparar).
-export const RAMPA = { ligada: true, faixa: 25, forca: 20 };
+export const RAMPA = { ligada: true, faixa: 25, forca: 20, contraMaximo: 2 };
+// EMPURRÃO PARA TRÁS LIMITADO (04/12, feedback de jogadores confirmado no
+// teste: no Afunilado CURTO até 40–50, a bolinha que chegava devagar encostada
+// num lado PARAVA para sempre — as paredes inclinadas empurravam para trás ~6
+// m/s², mais do que o chão puxa para a frente, 2,5): a parte do empurrão das
+// paredes que vai CONTRA o sentido da pista fica em no máximo `contraMaximo`
+// m/s² (menor que a inclinação: sozinha, ela sempre avança); o de lado fica.
+// SÓ PARA A BOLINHA SOZINHA (sem outra encostada): tirando o empurrão para trás
+// de todas, 100 bolinhas entupiam a boca de um corredor de 40 (na fila, o
+// empurrão para trás dosa a entrada) — na fila fica como era. Infinity = como antes.
 // O NARIZ DA DIVISÃO (03/12, pedido do usuário: a bolinha que vem bem no meio
 // "já escorrega mais para um dos lados, sem chegar com tudo e subir no meio da
 // divisão"): na faixa na frente da ponta (a zona com `nariz`, feita pela
@@ -574,6 +595,21 @@ function empurraoDasParedes(sim, x, y) {
   // (as duas paredes QUASE PARALELAS — corredor, não canto: a distância de uma à outra passando pela bolinha)
   EMPURRAO[2] = f2 && x1 * x2 + y1 * y2 < -TRILHO.paralelas ? d1 + d2 : Infinity;
   return EMPURRAO;
+}
+
+// Alguma bolinha encostada nesta? (pergunta ao Rapier só por quem está perto
+// dela — só é chamada quando o empurrão para trás passa do limite: raro)
+const ENCOSTA = (2 * RAIO + 2) / ESCALA;
+function temOutraEncostada(sim, b) {
+  if (!sim.colisoresDasBolinhas) sim.colisoresDasBolinhas = new Set(sim.bolinhas.map((o) => o.colisor.handle));
+  const meu = b.corpo.translation(), S = sim.colisoresDasBolinhas;
+  let achou = false;
+  sim.mundo.contactPairsWith(b.colisor, (outro) => {
+    if (achou || !S.has(outro.handle)) return;
+    const t = outro.translation();
+    if ((t.x - meu.x) ** 2 + (t.y - meu.y) ** 2 < ENCOSTA * ENCOSTA) achou = true;
+  });
+  return achou;
 }
 
 // ---------- Um passo ----------
@@ -769,6 +805,8 @@ function pecasPerto(lista, caixa) {
 function prepararPecasPerto(sim) {
   const em = (cx, cy, r) => [cx - r, cy - r, cx + r, cy + r];
   sim.bumpersPerto = pecasPerto(sim.bumpers, (u) => em(u.centro[0], u.centro[1], u.raio + RAIO + BUMPER.folga + 1));
+  sim.botoesPerto = pecasPerto(sim.botoes, (u) => em(u.centro[0], u.centro[1], u.raio + RAIO + BOTAO_TOQUE + 1));
+  sim.faltaApertar = sim.botoes.length;   // (todos apertados = o laço das bolinhas nem olha mais)
   // (a caixa girada: o quadrado em volta do círculo que a contém)
   sim.caixasPerto = pecasPerto(sim.caixas, (c) => em(c.centro[0], c.centro[1], (c.lado / 2 + RAIO + CAIXA.folga) * Math.SQRT2 + 1));
   sim.funisComPinosPerto = pecasPerto(sim.funis, (f) => {
@@ -811,6 +849,33 @@ function escorregarNoPino(sim, b, d) {
   }
 }
 const MARGEM_DO_GATILHO = 400;   // px (400 px num passo = 24.000 px/s: nada anda tanto)
+// BOTÃO + PORTA (07/12, pedido do usuário): o botão aperta quando o centro da
+// bolinha (no chão: voando, passa por cima) chega a `toque` px da borda dele —
+// no chão, passando por cima; numa parede, encostando nela ali. Só a 1ª vez.
+// A porta escorrega o PRÓPRIO comprimento para o lado escolhido num "S" suave
+// (começa e termina devagar) em `segundos` (07/12, pedido do usuário: "deixar a
+// porta abrir em 1,5 segundos" — de qualquer tamanho; antes a velocidade era
+// fixa e a de 820 levava ~4,6 s). Ela anda pela PONTA (no comprimento dela), e
+// empurra quem está na frente para o lado; a ponta mais rápida (820: ~14 px por
+// passo no meio) é conferida no teste_botao (ninguém fica dentro dela). Só
+// depende do passo: igual em todas as páginas.
+export const BOTAO_TOQUE = 2;
+export const PORTA_ANDA = { segundos: 1.5 };
+function moverPortas(sim) {
+  for (const q of sim.portas) {
+    q.anterior = q.deslize;
+    if (q.inicio === null || q.caiu || q.parou) continue;
+    const u = Math.min(1, (sim.passos + 1 - q.inicio) / q.passos), s = u * u * (3 - 2 * u);
+    q.deslize = s * q.comprimento * q.lado;
+    q.corpo.setNextKinematicTranslation({ x: m(q.centro[0] + q.eixo[0] * q.deslize), y: m(q.centro[1] + q.eixo[1] * q.deslize) });
+    if (u >= 1) q.parou = sim.passos + 1;
+  }
+}
+function apertarBotao(sim, u) {
+  u.apertado = sim.passos;
+  const q = u.porta >= 0 ? sim.portas[u.porta] : null;
+  if (q && !q.caiu && q.inicio === null) q.inicio = sim.passos + 1;
+}
 export function passo(sim) {
   const { mundo, ajuste: a, pista } = sim;
   if (!sim.pecasPertoProntas) prepararPecasPerto(sim);
@@ -818,6 +883,7 @@ export function passo(sim) {
   if (DESLIGAR_PECAS_LONGE && sim.passos % PASSOS_DAS_PECAS === 0) ligarPecasPerto(sim);
   if (sim.funis.length && (FUNIL_3D.freioNoChoque > 0 || FUNIL_3D.choquePerdeGiro)) marcarEncostadasNoFunil(sim);
   for (const r of sim.rotores) { if (r.caiu) continue; r.anterior = r.angulo; r.angulo = r.omega * (sim.passos + 1) * PASSO; r.corpo.setNextKinematicRotation(r.angulo); }
+  if (sim.portas.length) moverPortas(sim);
   for (const b of sim.bolinhas) {
     if (!b.viva) continue;
     b.ax = b.x; b.ay = b.y; b.ag = b.g;
@@ -876,7 +942,12 @@ export function passo(sim) {
     if (RAMPA.ligada) {
       const e = empurraoDasParedes(sim, b.x, b.y);
       if (e && TRILHO.ligado && e[2] < TRILHO.largura && d.zona.tipo !== "funil3d" && d.zona.tipo !== "roleta") noTrilho = true;
-      else if (e) { ex += e[0] * b.massa * PASSO; ey += e[1] * b.massa * PASSO; }
+      else if (e) {
+        let px = e[0], py = e[1];
+        const contra = px * d.ux + py * d.uy;
+        if (contra < -RAMPA.contraMaximo && !temOutraEncostada(sim, b)) { const tira = contra + RAMPA.contraMaximo; px -= tira * d.ux; py -= tira * d.uy; }
+        ex += px * b.massa * PASSO; ey += py * b.massa * PASSO;
+      }
     }
     if (noTrilho) {
       const v = v0 || b.corpo.linvel(), frente = v.x * d.ux + v.y * d.uy, lx = v.x - frente * d.ux, ly = v.y - frente * d.uy;
@@ -1131,6 +1202,13 @@ export function passo(sim) {
         }
         b.bumper = u.i; b.passoDoBumper = sim.passos; u.batida = sim.passos;
         break;
+      }
+    }
+    if (sim.largou && sim.faltaApertar) {
+      for (const u of sim.botoesPerto(b.x, b.y)) {
+        if (u.apertado !== null || u.caiu) continue;
+        const dx = b.x - u.centro[0], dy = b.y - u.centro[1], lim = u.raio + RAIO + BOTAO_TOQUE;
+        if (dx * dx + dy * dy <= lim * lim) { apertarBotao(sim, u); sim.faltaApertar--; }
       }
     }
     if (sim.largou && sim.caixas.length) {
@@ -1503,6 +1581,9 @@ export function derrubarBlocos(sim, ids) {
   sim.bumpers.forEach((u, k) => { if (cai(u.bloco) && !u.caiu) { u.caiu = true; desligar(sim.pecas[nParedes + nPostes + k]); } });
   for (const c of sim.caixas) if (cai(c.bloco) && !c.caiu) { c.caiu = true; if (c.quebrou === null && c.colisor) c.colisor.setEnabled(false); }
   for (const r of sim.rotores) if (cai(r.bloco) && !r.caiu) { r.caiu = true; r.corpo.setEnabled(false); }
+  // (BOTÃO + PORTA: o botão caído não aperta mais; a porta caída sai do mundo)
+  for (const u of sim.botoes) if (cai(u.bloco) && !u.caiu) { u.caiu = true; if (u.apertado === null && sim.faltaApertar) sim.faltaApertar--; }
+  for (const q of sim.portas) if (cai(q.bloco) && !q.caiu) { q.caiu = true; q.corpo.setEnabled(false); }
   // as células rápidas em volta do que saiu: refeitas sem ele
   // (02/12, medido: um bloco grande levava ~60 ms — as caixas das zonas dele
   // se cobrem e cada célula era refeita até ~19 vezes. Agora cada célula uma

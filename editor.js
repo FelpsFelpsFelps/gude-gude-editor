@@ -25,9 +25,9 @@
 //  - Pista nova começa VAZIA (28/11); blocos novos vêm com o giro padrão (30°).
 // As pistas ficam no PROGRAMA (pistas_personalizadas.json, com modo "cima").
 
-import { BLOCOS, GIRO_PADRAO, GRUPOS, degrauDe, quantosDegraus, valorDoDegrau, TEMA_DE_CIMA, blocoNovo, conexoesDoBloco, dentroDoPoligono, emSequencia, encadear, encaixar,
-         TAMANHO_DO_CAMPO, contornoDaSaidaDePortal, geometriaDoBloco, montarPista, normalizarGiro, parametrosDoBloco, podeTestar, transformacao } from "./blocos.js";
-import { COR_DO_PORTAL, desenharBandeira, desenharCanhaoDeCima, desenharFaixasDaChegada, desenharFunilSimples, desenharPistaPequena, desenharPortaisSimples, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
+import { BLOCOS, GRUPOS, degrauDe, quantosDegraus, valorDoDegrau, TEMA_DE_CIMA, blocoNovo, conexoesDoBloco, dentroDoPoligono, emSequencia, encadear, encaixar,
+         TAMANHO_DO_CAMPO, contornoDaPorta, contornoDaSaidaDePortal, geometriaDoBloco, montarPista, normalizarGiro, parametrosDoBloco, podeTestar, transformacao } from "./blocos.js";
+import { COR_DO_PORTAL, desenharBandeira, desenharBotoesEPortasSimples, desenharCanhaoDeCima, desenharFaixasDaChegada, desenharFunilSimples, desenharPistaPequena, desenharPortaisSimples, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
 import { TEMAS } from "./temas.js";
 import { ELEVACAO_DO_CANHAO, RAIO, direcoesDaPista } from "./fisica.js";
 import { VERSAO_DO_JOGO } from "./versao.js";
@@ -635,6 +635,7 @@ function refazer() {
 // Confere e monta a pista de novo (depois de qualquer mudança)
 function reanalisar() {
   arrumarPortais();
+  arrumarBotoes();
   anotarMudanca();
   analise = montarPista(rascunho, { quantas: 1000, campo: TAMANHO_DO_CAMPO });   // (campo: 02/12, o limite do campo)
   msDosEncontros = analise.pista.msDosEncontros || 0;
@@ -988,6 +989,19 @@ function numerosNaTela() {
     const s = a.saida >= 0 ? p.saidasDePortal[a.saida] : null;
     lista.push({ x: sx - CHIP / 2, y: sy - CHIP / 2, L: CHIP, numero: a.numero, azul: a.bloco, rosa: s ? s.bloco : null, noRosa: false });
   }
+  // (BOTÃO + PORTA: um número em cada, em âmbar; clicar leva ao outro)
+  // (o número do BOTÃO só com ele escolhido — 07/12, pedido do usuário: o botão é pequeno e o número cobria ele)
+  for (const u of p.botoes || []) {
+    if (!marcados.has(u.bloco)) continue;
+    const q = u.porta >= 0 ? p.portas[u.porta] : null, [sx, sy] = paraTela(...u.centro);
+    // (07/12, visto no celular: o número no MEIO tapava o botão escolhido — fica EM CIMA dele)
+    const sobe = u.raio * cam.zoom + CHIP / 2 + 4;
+    lista.push({ x: sx - CHIP / 2, y: sy - sobe - CHIP / 2, L: CHIP, numero: u.numero, azul: u.bloco, rosa: q ? q.bloco : null, noRosa: false, ambar: true });
+  }
+  for (const q of p.portas || []) {
+    const u = q.botao >= 0 ? p.botoes[q.botao] : null, [sx, sy] = paraTela(...q.centro);
+    lista.push({ x: sx - CHIP / 2, y: sy - CHIP / 2, L: CHIP, numero: q.numero, azul: u ? u.bloco : null, rosa: q.bloco, noRosa: true, ambar: true });
+  }
   for (const s of p.saidasDePortal || []) {
     const [sx, sy] = paraTela(...s.centro), n = s.azuis.length, lin = Math.ceil(n / 2), passo = CHIP + 4;
     s.azuis.forEach((num, i) => {
@@ -1008,9 +1022,9 @@ function desenharNumerosDosPortais() {
   for (const k of lista) {
     let { x, y } = k;
     if (solto && k.noRosa && k.rosa === solto.rosa && k.numero === solto.numero) { x = arraste.sx - k.L / 2; y = arraste.sy - k.L / 2; }
-    ctx.fillStyle = k.noRosa ? COR_DO_PORTAL.rosa : COR_DO_PORTAL.azul; ctx.strokeStyle = "rgba(255, 255, 255, 0.9)"; ctx.lineWidth = 1.5;
+    ctx.fillStyle = k.ambar ? (k.noRosa ? "#b45309" : "#f59e0b") : k.noRosa ? COR_DO_PORTAL.rosa : COR_DO_PORTAL.azul; ctx.strokeStyle = "rgba(255, 255, 255, 0.9)"; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.roundRect(x, y, k.L, k.L, 6); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = "#ffffff"; ctx.fillText(String(k.numero), x + k.L / 2, y + k.L / 2 + 0.5);
+    ctx.fillStyle = k.ambar && !k.noRosa ? "#3b2600" : "#ffffff"; ctx.fillText(String(k.numero), x + k.L / 2, y + k.L / 2 + 0.5);
   }
   ctx.restore();
 }
@@ -1043,18 +1057,64 @@ function soltarNumeroDoPortal(chip, wx, wy, sx, sy) {
   mostrarPainel();
 }
 
-function adicionar(tipo, x, y, giro = GIRO_PADRAO) {
+// ---------- BOTÃO + PORTA (07/12, pedido do usuário) ----------
+// Os dois andam em PAR pelo número, mas sem juntar (diferente do Portal): cada
+// botão tem uma porta só e cada porta, um botão só. Botão novo = porta nova
+// 300 px à frente, com o mesmo número; porta sem botão (ou a 2ª do mesmo
+// número) some; apagar um apaga o outro; colar dá números novos (o par junto).
+const ehBotao = (b) => !!b && b.tipo === "botao", ehPorta = (b) => !!b && b.tipo === "porta";
+const pecaPar = (tipo) => (tipo === "portal" || tipo === "botao" ? 2 : 1);   // (quantas peças entram de uma vez)
+function numeroDeBotaoLivre(tambem = new Set()) {
+  const usados = new Set([...tambem, ...rascunho.blocos.filter((b) => ehBotao(b) || ehPorta(b)).map((b) => b.params.numero)]);
+  let n = 1; while (usados.has(n)) n++; return n;
+}
+function prepararBotaoNovo(b) { if (ehBotao(b)) b.params.numero = numeroDeBotaoLivre(); }
+function portaAoLado(u) {
+  const q = blocoNovo("porta", novoId(), Math.round(u.x + 300), Math.round(u.y), 0);
+  q.params.numero = u.params.numero;
+  alinharPorta(q);   // (em cima da pista: já atravessa o corredor)
+  return q;
+}
+function arrumarBotoes() {
+  if (!rascunho) return;
+  const bl = rascunho.blocos, botoes = bl.filter(ehBotao);
+  if (!botoes.length && !bl.some(ehPorta)) return;
+  // números únicos nos botões (o 1º fica; o repetido ganha o menor livre)
+  const todos = new Set(botoes.map((u) => u.params.numero)), nums = new Set();
+  for (const u of botoes) {
+    let n = Math.round(Number(u.params.numero)) || 0;
+    if (n < 1 || nums.has(n)) { n = 1; while (nums.has(n) || todos.has(n)) n++; }
+    u.params.numero = n; nums.add(n); todos.add(n);
+  }
+  // uma porta por botão; porta sem botão (ou repetida) sai
+  const porNumero = new Map(), tirar = new Set();
+  for (const q of bl.filter(ehPorta)) { const n = q.params.numero; if (porNumero.has(n) || !nums.has(n)) tirar.add(q); else porNumero.set(n, q); }
+  if (tirar.size) rascunho.blocos = bl.filter((b) => !tirar.has(b));
+  for (const u of botoes) if (!porNumero.has(u.params.numero)) { const q = portaAoLado(u); rascunho.blocos.push(q); porNumero.set(u.params.numero, q); }
+  if (tirar.size) { const existe = new Set(rascunho.blocos.map((b) => b.id)); marcados = new Set([...marcados].filter((id) => existe.has(id))); }
+}
+
+function adicionar(tipo, x, y, giro = GIRO_DO_EDITOR, extra = {}) {
   if (!podeMexer()) return null;
-  if (!cabemMais(tipo === "portal" ? 2 : 1)) { avisarLimite(); return null; }
+  if (!cabemMais(pecaPar(tipo))) { avisarLimite(); return null; }
   if (jaTem(tipo)) { recado(`A pista só pode ter ${nomeDoUnico(tipo)}.`, "aviso"); return null; }
   const novo = blocoNovo(tipo, novoId(), x, y, giro);
+  Object.assign(novo.params, extra);
   prepararPortalNovo(novo);
+  prepararBotaoNovo(novo);
   rascunho.blocos.push(novo);
+  fecharOpcoesAbertas();
   return novo;
+}
+// (07/12, pedido do usuário: peça puxada vem SEMPRE sem menu aberto)
+function fecharOpcoesAbertas() {
+  opcaoAberta = null; giroDaBarra = null;
+  const col = $("ed-opcoes-lado");
+  if (col) col.hidden = true;
 }
 // Clique na biblioteca: encaixa na saída livre do bloco escolhido (ou do fim
 // do percurso); sem saída livre, no meio da tela
-function adicionarComClique(tipo) {
+function adicionarComClique(tipo, extra = {}) {
   const def = BLOCOS[tipo];
   const livre = (id) => { const a = ((analise && analise.avisos) || []).find((x) => x.livre && x.bloco === id && x.saida !== undefined); return a ? a.saida : null; };
   // (01/12, pedido do usuário: "clicando numa peça ela aparece no MEIO DA TELA;
@@ -1064,11 +1124,11 @@ function adicionarComClique(tipo) {
   const alvo = selecionado() !== null && livre(selecionado()) !== null ? selecionado() : null;
   let novo;
   if (alvo !== null && !def.solto && !def.semEntrada) {
-    novo = adicionar(tipo, 0, 0);
+    novo = adicionar(tipo, 0, 0, GIRO_DO_EDITOR, extra);
     if (novo) encaixar(novo, "entrada", 0, conexoesDoBloco(blocoPorId(alvo)).saidas[livre(alvo)]);
   } else {
     const [cx, cy] = paraMundo(...centroDaArea());
-    novo = adicionar(tipo, 0, 0);
+    novo = adicionar(tipo, 0, 0, GIRO_DO_EDITOR, extra);
     if (novo) centralizar(novo, cx, cy);
     if (novo && def.solto) { novo.x = cx; novo.y = cy; alinharTurbo(novo); }
   }
@@ -1095,6 +1155,18 @@ function alinharTurbo(b) {
   if (d) { ang = Math.atan2(d[1], d[0]); b.params.giro = normalizarGiro(Math.round((ang * 180) / Math.PI)); }
   b.x = Math.round(cx - Math.cos(ang) * p.comprimento / 2); b.y = Math.round(cy - Math.sin(ang) * p.comprimento / 2);
 }
+// PORTA (07/12, pedido do usuário: "encaixada no giro do bloco que está embaixo,
+// para não ficar torta"): solta em cima de um trecho, ATRAVESSA o corredor (o
+// usuário, 07/12: ao longo dele "alinha errado, a 90 graus" — na reta e na
+// curva); dos dois jeitos de atravessar, o mais perto do giro que ela tinha
+function alinharPorta(b) {
+  if (!ehPorta(b) || !analise || !analise.pista) return;
+  const d = direcaoDaPistaEm(b.x, b.y);
+  if (!d) return;
+  const base = (Math.atan2(d[1], d[0]) * 180) / Math.PI, g = b.params.giro || 0;
+  const melhor = Math.abs(normalizarGiro(base + 180 - g)) < Math.abs(normalizarGiro(base - g)) ? base + 180 : base;
+  b.params.giro = normalizarGiro(Math.round(melhor));
+}
 function direcaoDaPistaEm(x, y) {
   const zonas = analise.pista.zonas;
   for (let i = zonas.length - 1; i >= 0; i--) {
@@ -1105,10 +1177,26 @@ function direcaoDaPistaEm(x, y) {
   }
   return null;
 }
+// O mouse em cima da biblioteca (embaixo): soltar a peça ali apaga ela
+function emCimaDaBiblioteca(e) {
+  const el = $("ed-biblioteca");
+  if (!el || el.hidden) return false;
+  const r = el.getBoundingClientRect();
+  return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+}
+function marcarLixoDaBiblioteca(sim) {
+  const el = $("ed-biblioteca");
+  if (!el || el.classList.contains("ed-lixo") === sim) return;
+  el.classList.toggle("ed-lixo", sim);
+  el.style.outline = sim ? "3px solid #f87171" : ""; el.style.background = sim ? "rgba(127, 29, 29, 0.55)" : "";
+  if (sim) recado("Solte aqui para apagar a peça.", "aviso");
+}
 function apagar(ids = [...marcados]) {
   if (!podeMexer() || !ids.length) return;
   // (apagar o Rosa apaga os Azuis dele: Azul sem Rosa não existe)
   for (const id of [...ids]) { const r = blocoPorId(id); if (ehRosa(r)) for (const x of rascunho.blocos) if (ehAzul(x) && x.params.canal === r.params.canal && !ids.includes(x.id)) ids.push(x.id); }
+  // (BOTÃO + PORTA: apagar um apaga o outro)
+  for (const id of [...ids]) { const u = blocoPorId(id); if (ehBotao(u) || ehPorta(u)) for (const x of rascunho.blocos) if ((ehBotao(u) ? ehPorta(x) : ehBotao(x)) && x.params.numero === u.params.numero && !ids.includes(x.id)) ids.push(x.id); }
   rascunho.blocos = rascunho.blocos.filter((b) => !ids.includes(b.id));
   marcados.clear();
   reanalisar();
@@ -1134,6 +1222,7 @@ function espelharSelecao() {
     if (b.tipo === "roleta") { n.sentido = -(v.sentido || 1); n.saida = -(v.saida || 0); }
     if (b.tipo === "funil3d") { n.mira = -(v.mira || 0); n.saida = -(v.saida || 0); }   // (a saída também vira, 01/12)
     if (b.tipo === "salao") n.desvio = -(v.desvio || 0);
+    if (b.tipo === "porta") n.lado = -(v.lado || 1);   // (a PORTA escorrega para o outro lado, 07/12)
     b.x = Math.round((2 * cx - b.x) * 1000) / 1000;
     b.params = { ...parametrosDoBloco(b.tipo, { ...b.params, ...n }), giro: def.semGiro ? b.params.giro || 0 : normalizarGiro(180 - (b.params.giro || 0)) };
   }
@@ -1193,12 +1282,14 @@ function colar(deslocar = null) {
   const novos = [];
   let cheio = false;
   const canais = new Map(), tomados = new Set();   // (PORTAL: os colados ganham canais novos, mantendo quem ia junto)
+  const numerosDeBotao = new Map(), botoesTomados = new Set();   // (BOTÃO + PORTA: números novos, o par junto)
   for (const b of copiados) {
     const def = BLOCOS[b.tipo];
     if (def.unico && rascunho.blocos.some((x) => BLOCOS[x.tipo] && BLOCOS[x.tipo].unico === def.unico)) continue;
     if (!cabemMais()) { cheio = true; break; }
     const n = { ...JSON.parse(JSON.stringify(b)), id: novoId(), x: b.x + dx, y: b.y + dy };
     if (ehAzul(n) || ehRosa(n)) { if (!canais.has(n.params.canal)) { const c = canalLivre(tomados); tomados.add(c); canais.set(n.params.canal, c); } n.params.canal = canais.get(n.params.canal); }
+    if (ehBotao(n) || ehPorta(n)) { if (!numerosDeBotao.has(n.params.numero)) { const c = numeroDeBotaoLivre(botoesTomados); botoesTomados.add(c); numerosDeBotao.set(n.params.numero, c); } n.params.numero = numerosDeBotao.get(n.params.numero); }
     rascunho.blocos.push(n);
     novos.push(n);
   }
@@ -1213,14 +1304,24 @@ function duplicar() { if (copiar(false)) colar([80, 80]); }
 // barra: cada passinho remontava a pista inteira com o desfazer; agora monta
 // como no arrasto, no máximo 1× por quadro e sem o lado da rampa, e completa
 // quando a barra é solta — "change")
+let giroDaBarra = null;   // {id, foto, centro, giro}: a barra do giro andando (ver mudarParametro)
 function mudarParametro(id, chave, valor, rapido = false) {
   const b = blocoPorId(id);
   if (!b || !podeMexer()) return;
   const antes = mapaDeEncaixes();
   if (chave === "giro") {
-    // pelo número: gira em volta do meio do bloco
-    const c = centroDe([id]);
-    girarBloco(b, c, ((valor - (b.params.giro || 0)) * Math.PI) / 180);
+    // pelo número: gira em volta do meio do bloco. (07/12: sempre a partir da FOTO
+    // de quando a barra começou a andar e em volta do MESMO meio — antes cada
+    // passinho girava em volta do meio já girado e a peça ia escorregando)
+    if (!giroDaBarra || giroDaBarra.id !== id) giroDaBarra = { id, foto: JSON.stringify(rascunho.blocos), centro: centroDe([id]), giro: b.params.giro || 0 };
+    // (ímã de ângulo: a 3° de um múltiplo de 45, vai para ele)
+    const m45 = Math.round(valor / 45) * 45; if (Math.abs(valor - m45) <= 3) valor = m45;
+    rascunho.blocos = JSON.parse(giroDaBarra.foto);
+    const b2 = blocoPorId(id), antes2 = mapaDeEncaixes();
+    girarBloco(b2, giroDaBarra.centro, ((valor - giroDaBarra.giro) * Math.PI) / 180);
+    manterEncaixes([id], antes2);
+    if (rapido) montagemPendente = true; else { giroDaBarra = null; reanalisar(); }
+    return;
   } else b.params = { ...parametrosDoBloco(b.tipo, { ...b.params, [chave]: valor }), giro: b.params.giro || 0 };
   manterEncaixes([id], antes);
   if (rapido) montagemPendente = true; else reanalisar();
@@ -1311,6 +1412,22 @@ mostrarAvisoDoIma();
 function blocoEm(wx, wy) {
   if (!analise || !analise.pista) return null;
   const blocos = analise.pista.blocos;
+  // (BOTÃO e PORTA são pequenos: a área de pegar é MAIOR que eles — 16 px na tela
+  // além da borda — e eles ganham de quem está embaixo; 07/12, pedido do usuário)
+  { const folgaP = 16 / cam.zoom; let melhor = null, dm = folgaP;
+    for (let k = blocos.length - 1; k >= 0; k--) {
+      const b = blocos[k], t = blocoPorId(b.id);
+      if (!t || (t.tipo !== "botao" && t.tipo !== "porta")) continue;
+      if (wx < b.caixa.x1 - folgaP || wx > b.caixa.x2 + folgaP || wy < b.caixa.y1 - folgaP || wy > b.caixa.y2 + folgaP) continue;
+      for (const f of b.formas) {
+        if (dentroDoPoligono(wx, wy, f)) return b.id;
+        for (let i = 0, j = f.length - 1; i < f.length; j = i++) {
+          const [x1, y1] = f[j], [x2, y2] = f[i], dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy || 1, u = Math.max(0, Math.min(1, ((wx - x1) * dx + (wy - y1) * dy) / l2));
+          const d = Math.hypot(x1 + dx * u - wx, y1 + dy * u - wy); if (d < dm) { dm = d; melhor = b.id; }
+        }
+      }
+    }
+    if (melhor !== null) return melhor; }
   for (let k = blocos.length - 1; k >= 0; k--) {
     const b = blocos[k];
     if (wx < b.caixa.x1 - 20 || wx > b.caixa.x2 + 20 || wy < b.caixa.y1 - 20 || wy > b.caixa.y2 + 20) continue;
@@ -1342,6 +1459,14 @@ function blocoEm(wx, wy) {
 // a peça já tem (com o giro padrão de 30°, as peças continuam alinhadas com a
 // pista). Só o ímã gira para outro ângulo, para encaixar na conexão.
 const PASSO_DO_GIRO = 45;
+// GIRO LIVRE (07/12, pedido do usuário: "o GIRO dos blocos ser LIVRE, pode girar
+// para todos os lados, 360°"): a alça e a barra do painel giram de 1 em 1° (a
+// alça com Shift ainda trava de 45 em 45°); Q/E e os botões de girar continuam
+// pulando 45°. E (07/12) a pista nova e as peças colocadas entram com 45°
+// (GIRO_DO_EDITOR) — as oficiais continuam com o GIRO_PADRAO de 30° de blocos.js.
+const GIRO_DO_EDITOR = 45;
+const FOLGA_DOS_BOTOES = 30;   // px na tela: do meio da peça até a fileira de botões (peça pequena)
+const ALCAS_A_PARTIR_DE = 60;   // px na tela: peça menor que isso fica sem os quadradinhos de tamanho
 function alcasAgora() {
   const lista = [];
   if (!analise || !analise.pista || !marcados.size) return lista;
@@ -1378,6 +1503,10 @@ function alcasAgora() {
       const comp = vale(m.comp), larg = vale(m.larg), tudo = (m.tudo || []).map(vale).filter(Boolean);
       const L = geometriaDoBloco(b.tipo, b.params).caixa, T = transformacao(b);
       const cx = (L.x1 + L.x2) / 2, cy = (L.y1 + L.y2) / 2;
+      // (07/12, pedido do usuário: com o zoom muito longe os quadradinhos cobriam a
+      // peça e arrastar pegava o Comprimento/Largura em vez dela: só aparecem com a
+      // peça grande o bastante na tela — ALCAS_A_PARTIR_DE px no lado maior)
+      if (Math.max(L.x2 - L.x1, L.y2 - L.y1) * cam.zoom < ALCAS_A_PARTIR_DE) return lista;
       // (fx, fy: onde o quadradinho fica na caixa, de 0 a 1 — para achar o mesmo
       // ponto com outro tamanho e ele seguir o mouse)
       const pontos = [
@@ -1422,9 +1551,9 @@ function retanguloToca(b, x1, y1, x2, y2) {
 // O que cada quadradinho muda em cada peça: comp (frente/trás), larg (cima/baixo),
 // tudo (peças redondas: qualquer um); cantos = comp + larg. As outras peças não têm.
 const CANTOS = { comeco: { comp: "comprimento" }, comeco_reto: { comp: "comprimento" }, reta: { comp: "comprimento", larg: "corredor" }, curva: { tudo: ["raio"] }, funil: { comp: "comprimento" },
-                 salao: { comp: "comprimento", larg: "largura" }, bifurcacao: { comp: "comprimento" }, roleta: { tudo: ["raio"] }, canhao: { comp: "distancia" },
+                 salao: { comp: "comprimento", larg: "largura" }, salao_pinos: { comp: "comprimento", larg: "largura" }, bifurcacao: { comp: "comprimento" }, roleta: { tudo: ["raio"] }, canhao: { comp: "distancia" },
                  turbo_solto: { comp: "comprimento", larg: "largura" }, bumper: { tudo: ["raio"] }, caixa: { tudo: ["lado"] },
-                 funil3d: { tudo: ["raio"] } };   // (o FUNIL 3D com o tamanho da bacia: 03/12, pedido do usuário)
+                 funil3d: { tudo: ["raio"] }, porta: { larg: "comprimento" } };   // (PORTA: o comprimento, 07/12)   // (o FUNIL 3D com o tamanho da bacia: 03/12, pedido do usuário)
 // QUADRADOS LARANJA NA ENTRADA E NA SAÍDA (03/12, pedido do usuário: "em todos os
 // blocos que têm entrada e saída, quadrados LARANJA para mexer neles sem precisar
 // configurar nos controles. Você arrasta e ele vai praquele lugar — ou o mais
@@ -1590,7 +1719,11 @@ function botoesDoBloco() {
   // (MAIS FIXOS, 01/12, pedido do usuário: com uma barra aberta, ficam onde
   // estavam quando ela abriu — como a coluna de opções —, não na beirada atual)
   const c = (ancoraDe(id) || { caixa: info.caixa }).caixa;
-  const p = parametrosDoBloco(b.tipo, b.params), [cx, cy] = paraTela((c.x1 + c.x2) / 2, c.y2);
+  const p = parametrosDoBloco(b.tipo, b.params), [cx, cy0] = paraTela((c.x1 + c.x2) / 2, c.y2);
+  // (07/12, visto no celular: peça PEQUENA na tela — o Botão, ou qualquer uma com
+  // o zoom longe — ficava embaixo dos botões; agora eles ficam a pelo menos
+  // FOLGA_DOS_BOTOES px do meio dela, para a peça escolhida continuar à vista)
+  const cy = Math.max(cy0, paraTela(0, (c.y1 + c.y2) / 2)[1] + FOLGA_DOS_BOTOES);
   const opcoes = (def.botoes || []).map((k) => ({ ...k, ligada: k.ligado(p), p, id }));
   const acoes = ACOES_DO_BLOCO.filter((a) => !(def.semGiro && a.acao.startsWith("girar"))).map((a) => ({ ...a, ligada: true, p, id }));
   // (na JUNÇÃO — pergunta do usuário, 01/12: "não deveria ser justamente na
@@ -1782,6 +1915,15 @@ function desenharBotoesDoBloco() {
       ctx.fillStyle = k.ligada ? CLARO : APAGADO;
       for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) { ctx.beginPath(); ctx.arc(x0 + 10 + i * 8 + (j % 2) * 4, y0 + 10 + j * 8, 2.4, 0, Math.PI * 2); ctx.fill(); }
       if (!k.ligada) { ctx.setLineDash([]); ctx.lineWidth = 2; ctx.strokeStyle = CLARO; ctx.beginPath(); ctx.moveTo(x0 + 8, y0 + L - 8); ctx.lineTo(x0 + L - 8, y0 + 8); ctx.stroke(); }
+    } else if (k.desenho === "porta-lado") {
+      // PORTA (07/12): a porta (a barra, no giro dela) e a seta, ao lado, para onde ela escorrega
+      const g = ((k.p.giro || 0) * Math.PI) / 180, d = k.p.lado >= 0 ? 1 : -1, ex = -Math.sin(g) * d, ey = Math.cos(g) * d, nx = -ey, ny = ex;
+      ctx.setLineDash([]); ctx.lineCap = "butt"; ctx.lineWidth = 5; ctx.strokeStyle = "#f59e0b";
+      ctx.beginPath(); ctx.moveTo(mx - nx * 5 - ex * 11, my - ny * 5 - ey * 11); ctx.lineTo(mx - nx * 5 + ex * 1, my - ny * 5 + ey * 1); ctx.stroke();
+      ctx.lineWidth = 3; ctx.lineCap = "round"; ctx.strokeStyle = CLARO;
+      ctx.beginPath(); ctx.moveTo(mx + nx * 5 - ex * 9, my + ny * 5 - ey * 9); ctx.lineTo(mx + nx * 5 + ex * 5, my + ny * 5 + ey * 5); ctx.stroke();
+      const px = mx + nx * 5 + ex * 12, py = my + ny * 5 + ey * 12;
+      ctx.fillStyle = CLARO; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px - ex * 7 + nx * 5, py - ey * 7 + ny * 5); ctx.lineTo(px - ex * 7 - nx * 5, py - ey * 7 - ny * 5); ctx.closePath(); ctx.fill();
     } else if (k.desenho === "sentido") {
       // uma volta com a ponta da seta no sentido do giro
       const horario = k.p.sentido >= 0, r = 10, a0 = -Math.PI * 0.75, a1 = a0 + Math.PI * 1.6 * (horario ? 1 : -1);
@@ -1985,7 +2127,7 @@ tela.addEventListener("pointerdown", (e) => {
   // dele — e só separa se for solto LONGE do Rosa (ver soltarNumeroDoPortal)
   const chip = numeroEm(sx, sy);
   if (chip) {
-    const s = chip.noRosa && analise.pista.saidasDePortal.find((q) => q.bloco === chip.rosa);
+    const s = chip.noRosa && !chip.ambar && analise.pista.saidasDePortal.find((q) => q.bloco === chip.rosa);
     const separar = !!s && s.azuis.length > 1 && marcados.size === 1 && marcados.has(chip.rosa);
     arraste = { tipo: "numero", chip, sx, sy, inicio: [sx, sy], mundo: [wx, wy], shift: e.shiftKey, separar, moveu: false };
     return;
@@ -2038,6 +2180,7 @@ tela.addEventListener("pointermove", (e) => {
   if (!arraste) {
     pairando = blocoEm(wx, wy);
     const kb = botaoDoBlocoEm(sx, sy), kj = kb ? null : juntaEm(sx, sy), kn = kb || kj ? null : numeroEm(sx, sy);
+    if (kn && kn.ambar) { tela.style.cursor = "pointer"; mostrarDica(kn.noRosa ? `Ir ao Botão ${kn.numero}` : `Ir à Porta ${kn.numero}`, sx, sy); return; }
     if (kn) { tela.style.cursor = "pointer"; mostrarDica(kn.noRosa ? `Ir ao Portal ${kn.numero}${marcados.size === 1 && marcados.has(kn.rosa) && (analise.pista.saidasDePortal.find((q) => q.bloco === kn.rosa) || { azuis: [] }).azuis.length > 1 ? " (Arraste para separar)" : ""}` : `Ir à saída do Portal ${kn.numero}`, sx, sy); return; }
     tela.style.cursor = kb || kj ? "pointer" : alcaEm(sx, sy) ? "crosshair" : pairando !== null ? "move" : "";
     mostrarDica(kb ? kb.nome || NOME_DO_BOTAO[kb.desenho] || NOME_DO_BOTAO[kb.acao] || "" : kj ? "Soltar esta junta" : null, sx, sy);
@@ -2071,6 +2214,7 @@ tela.addEventListener("pointermove", (e) => {
     let dx = wx - arraste.inicio[0], dy = wy - arraste.inicio[1];
     if (!arraste.moveu && Math.hypot(dx, dy) * cam.zoom < 4) return;
     arraste.moveu = true;
+    marcarLixoDaBiblioteca(emCimaDaBiblioteca(e));
     const o = arraste.origens.get(arraste.principal);
     dx = naGrade(o.x + dx) - o.x; dy = naGrade(o.y + dy) - o.y;
     for (const id of arraste.ids) { const b = blocoPorId(id), q = arraste.origens.get(id); b.x = q.x + dx; b.y = q.y + dy; b.params.giro = q.giro; }
@@ -2107,7 +2251,7 @@ tela.addEventListener("pointermove", (e) => {
       const c = a.centro;
       let ang = Math.atan2(wy - c[1], wx - c[0]) - Math.atan2(arraste.inicio[1] - c[1], arraste.inicio[0] - c[0]);
       let graus = (ang * 180) / Math.PI;
-      graus = Math.round(graus / PASSO_DO_GIRO) * PASSO_DO_GIRO;  // sempre de 45 em 45° (sem giro livre)
+      graus = e.shiftKey ? Math.round(graus / PASSO_DO_GIRO) * PASSO_DO_GIRO : Math.round(graus);  // (GIRO LIVRE, 07/12: de 1 em 1°; com Shift, de 45 em 45°)
       for (const id of arraste.ids) girarBloco(blocoPorId(id), c, (graus * Math.PI) / 180);
       manterEncaixes(arraste.ids, arraste.encaixes);
     } else if (a.tipo === "ponta") {
@@ -2197,6 +2341,17 @@ tela.addEventListener("pointerup", (e) => {
     if (juntarRosas(arraste.principal, arraste.juntarCom)) recado("Portais juntos: saem pelo mesmo rosa (Ctrl+Z desfaz).", "ok");
   }
   // (o arrasto terminou: a pista completa, com o histórico)
+  // (ARRASTAR DE VOLTA PARA AS PEÇAS = APAGAR — 07/12, pedido do usuário)
+  if (arraste && arraste.tipo === "mover" && arraste.moveu) {
+    marcarLixoDaBiblioteca(false);
+    if (emCimaDaBiblioteca(e)) {
+      // (só a ESCOLHIDA — ou as escolhidas —: quem veio junto, encaixado depois, volta para o lugar)
+      const ids = marcados.has(arraste.principal) ? [...marcados] : [arraste.principal];
+      for (const id of arraste.ids || []) { if (ids.includes(id)) continue; const b = blocoPorId(id), q = arraste.origens.get(id); if (b && q) { b.x = q.x; b.y = q.y; b.params.giro = q.giro; } }
+      arraste = null; montagemPendente = false; apagar(ids); return;
+    }
+  }
+  if (arraste && arraste.tipo === "mover" && arraste.moveu) for (const id of arraste.ids || []) alinharPorta(blocoPorId(id));   // (a PORTA solta: reta com a pista embaixo)
   if (arraste && ((arraste.tipo === "mover" && arraste.moveu) || arraste.tipo === "alca")) { montagemPendente = false; reanalisar(); ancoraDasOpcoes = null; }   // (a peça mudou de lugar: a coluna e os botões vão para o lugar novo)
   // (clique no vazio, sem arrastar a câmera: desmarca)
   if (arraste && arraste.tipo === "camera" && arraste.desmarcar && Math.hypot(e.clientX - arraste.sx, e.clientY - arraste.sy) < 4 && marcados.size) { marcados.clear(); mostrarPainel(); }
@@ -2241,9 +2396,9 @@ document.addEventListener("contextmenu", (e) => {
 
 // Arrastar da biblioteca: o bloco novo segue o mouse (com grade e ímã);
 // solto fora da área, não entra. Só clique: entra encaixado (ver adicionarComClique)
-function comecarArrasteDaBiblioteca(tipo, e) {
+function comecarArrasteDaBiblioteca(tipo, e, extra = {}) {
   if (!podeMexer()) return;
-  if (!cabemMais(tipo === "portal" ? 2 : 1)) { avisarLimite(); return; }
+  if (!cabemMais(pecaPar(tipo))) { avisarLimite(); return; }
   const def = BLOCOS[tipo];
   if (jaTem(tipo)) { recado(`A pista só pode ter ${nomeDoUnico(tipo)}.`, "aviso"); return; }
   const x0 = e.clientX, y0 = e.clientY;
@@ -2255,14 +2410,17 @@ function comecarArrasteDaBiblioteca(tipo, e) {
     const r = tela.getBoundingClientRect();
     const [wx, wy] = paraMundo(ev.clientX - r.left, ev.clientY - r.top);
     if (!novo) {
-      novo = blocoNovo(tipo, novoId(), 0, 0, GIRO_PADRAO);
+      novo = blocoNovo(tipo, novoId(), 0, 0, GIRO_DO_EDITOR);
+      Object.assign(novo.params, extra);
       prepararPortalNovo(novo);
+      prepararBotaoNovo(novo);
       rascunho.blocos.push(novo);
+      fecharOpcoesAbertas();
       marcados = new Set([novo.id]);
       mostrarContadorDePecas();
     }
     // o mouse fica no meio do bloco (com o giro padrão, até o ímã encaixar)
-    novo.params.giro = GIRO_PADRAO;
+    novo.params.giro = GIRO_DO_EDITOR;
     centralizar(novo, wx, wy);
     reanalisarRapido();
     const ima = def.solto ? null : imaPara(new Set([novo.id]));
@@ -2271,7 +2429,7 @@ function comecarArrasteDaBiblioteca(tipo, e) {
       novo.x = ima.para[0] + rx * co - ry * si; novo.y = ima.para[1] + rx * si + ry * co;
       // (soma ao giro que o bloco já tem: antes trocava, e com o giro padrão
       // de 30° o bloco encaixava no lugar certo mas torto — visto em 28/11)
-      novo.params.giro = normalizarGiro(GIRO_PADRAO + (a * 180) / Math.PI);
+      novo.params.giro = normalizarGiro(GIRO_DO_EDITOR + (a * 180) / Math.PI);
     }
     if (def.solto) { novo.x = wx; novo.y = wy; alinharTurbo(novo); }
     reanalisarRapido();
@@ -2283,7 +2441,7 @@ function comecarArrasteDaBiblioteca(tipo, e) {
     document.body.classList.remove("ed-soltando");
     // (pointercancel = o dedo rolou a barra das peças: não entra bloco)
     if (ev.type === "pointercancel") { if (novo) { rascunho.blocos = rascunho.blocos.filter((b) => b !== novo); marcados.clear(); reanalisar(); mostrarPainel(); } return; }
-    if (!novo) { adicionarComClique(tipo); return; }
+    if (!novo) { adicionarComClique(tipo, extra); return; }
     if (!naArea(ev)) { rascunho.blocos = rascunho.blocos.filter((b) => b !== novo); marcados.clear(); }
     reanalisar();
     mostrarPainel();
@@ -2355,15 +2513,17 @@ function desenharBiblioteca() {
     aba.dataset.grupo = grupo;
     aba.addEventListener("click", () => abrir(grupo));
     abas.append(aba);
-    for (const [tipo, d] of tipos) {
+    // (VARIANTES: o mesmo bloco com outros números, como outra peça — a sala Vazia)
+    for (const [tipo, d] of tipos) for (const v of [{ nome: d.nome, params: {} }, ...(d.variantes || [])]) {
       const peca = elemento("div", "ed-peca-h");
-      peca.title = d.nome;
+      peca.title = v.nome;
       peca.dataset.tipo = tipo;
       peca.dataset.grupo = grupo;
+      peca.dataset.params = JSON.stringify(v.params);
       const previa = elemento("canvas", "ed-previa-h");
       previa.setAttribute("aria-hidden", "true");
-      peca.append(previa, elemento("span", "ed-peca-h-nome", d.nome));
-      peca.addEventListener("pointerdown", (e) => { if (e.button === 0) { e.preventDefault(); comecarArrasteDaBiblioteca(tipo, e); } });
+      peca.append(previa, elemento("span", "ed-peca-h-nome", v.nome));
+      peca.addEventListener("pointerdown", (e) => { if (e.button === 0) { e.preventDefault(); comecarArrasteDaBiblioteca(tipo, e, v.params); } });
       pecas.append(peca);
     }
   }
@@ -2379,8 +2539,10 @@ function redesenharPrevias() {
     // (só a MINIATURA do Afunilado vem com a entrada mais larga, para a forma
     // aparecer — pedido do usuário, 30/11; a peça de verdade segue quem vem antes)
     // (e a da LIGAÇÃO vem fazendo um "S" — pedido do usuário, 01/12; a peça nova continua reta)
-    const params = peca.dataset.tipo === "ligacao" ? { fim_x: 520, fim_y: 220, fim_giro: 0 } : {};
-    const g = geometriaDoBloco(peca.dataset.tipo, params, 120, peca.dataset.tipo === "funil" ? 300 : null);
+    const params = peca.dataset.tipo === "ligacao" ? { fim_x: 520, fim_y: 220, fim_giro: 0 } : JSON.parse(peca.dataset.params || "{}");
+    let g = geometriaDoBloco(peca.dataset.tipo, params, 120, peca.dataset.tipo === "funil" ? 300 : null);
+    // (o BOTÃO E PORTA: a miniatura mostra os dois, lado a lado — 07/12, pedido do usuário)
+    if (peca.dataset.tipo === "botao") g = { ...g, portas: [{ centro: [62, 0], eixo: [0, 1], comprimento: 96, lado: 1, espessura: 16 }], caixa: { x1: -34, y1: -52, x2: 76, y2: 52 } };
     desenharPistaPequena(c.getContext("2d"), { ...g, tema }, w, h, 6 * dpr);
   }
 }
@@ -2411,8 +2573,8 @@ function mostrarPainel() {
     // bloco redondo — semGiro, o BUMPER — não tem giro: pedido do usuário, 29/11)
     // (o GIRO NA TELA conta a partir do giro padrão: a peça na posição em que entra
     // mostra 0° — pedido do usuário, 30/11; o valor guardado continua o de sempre)
-    const g0 = (((giroNaTela(b) % PASSO_DO_GIRO) + PASSO_DO_GIRO) % PASSO_DO_GIRO);
-    if (!def.semGiro) campos.append(campo(b, { id: "giro", rotulo: "Giro", min: g0 - 180, max: g0 + 180, passo: PASSO_DO_GIRO, padrao: 0, unidade: "°" }));
+    // (GIRO LIVRE, 07/12: a volta inteira, de 1 em 1°)
+    if (!def.semGiro) campos.append(campo(b, { id: "giro", rotulo: "Giro", min: -180, max: 180, passo: 1, padrao: 0, unidade: "°" }));
     // NO COMPUTADOR (01/12, pedido do usuário: "as opções da peça como botões AO
     // LADO da peça, com os símbolos; quando clica, abre o slider"): as barras saem
     // do painel e viram uma coluna de botões ao lado da peça (montarOpcoesAoLado);
@@ -2486,10 +2648,10 @@ function mostrarListaDaSituacao(abrir) {
   caixa.append(ul);
   caixa.hidden = false;
 }
-// O giro como aparece no painel: a partir do GIRO_PADRAO (a peça como entra = 0°),
+// O giro como aparece no painel: a partir do GIRO_DO_EDITOR (a peça como entra = 0°),
 // de −180 a 180 (o guardado no bloco não muda: pistas e códigos continuam iguais)
 function giroNaTela(b) {
-  let g = ((b.params.giro || 0) - GIRO_PADRAO) % 360;
+  let g = ((b.params.giro || 0) - GIRO_DO_EDITOR) % 360;
   if (g > 180) g -= 360; else if (g <= -180) g += 360;
   return g;
 }
@@ -2531,6 +2693,9 @@ function ancoraDe(id) {
   const b = blocoPorId(id), info = infoDe(id);
   if (!b || !info) return null;
   const a = ancoraDasOpcoes;
+  // (com a barra do GIRO aberta, a coluna fica parada — 07/12: ela andava junto com
+  // a peça girando, a barra saía de baixo do mouse e o giro pulava, piscando e torto)
+  if (a && a.id === id && opcaoAberta && opcaoAberta.bloco === id && opcaoAberta.param === "giro") return a;
   if (a && a.id === id && a.x === b.x && a.y === b.y && a.giro === (b.params.giro || 0) && a.espelhado === !!b.espelhado) return a;
   ancoraDasOpcoes = { id, x: b.x, y: b.y, giro: b.params.giro || 0, espelhado: !!b.espelhado, caixa: { ...info.caixa } };
   return ancoraDasOpcoes;
@@ -2608,7 +2773,7 @@ function posicionarOpcoesAoLado() {
 // desenhados embaixo da peça e nas juntas
 const NOME_DO_BOTAO = { "girar-esq": "Girar para a esquerda", "girar-dir": "Girar para a direita", duplicar: "Duplicar", apagar: "Apagar",
   "reta-esq": "Parede da esquerda", "reta-dir": "Parede da direita", "curva-dentro": "Parede de dentro", "curva-fora": "Parede de fora",
-  espelhar: "Espelhar", pinos: "Pinos", sentido: "Sentido do giro" };
+  espelhar: "Espelhar", pinos: "Pinos", sentido: "Sentido do giro", "porta-lado": "Para que lado a porta escorrega" };
 function mostrarDica(texto, sx, sy) {
   prepararEstiloDasOpcoes();
   let d = $("ed-dica");
@@ -2667,10 +2832,10 @@ function campo(b, c) {
   faixa.disabled = !podeMexer();
   faixa.addEventListener("input", () => {
     mostrar(faixa.value);
-    const v = c.degraus ? valorDoDegrau(c, Number(faixa.value)) : Number(faixa.value) + (c.id === "giro" ? GIRO_PADRAO : 0);
+    const v = c.degraus ? valorDoDegrau(c, Number(faixa.value)) : Number(faixa.value) + (c.id === "giro" ? GIRO_DO_EDITOR : 0);
     mudarParametro(b.id, c.id, v, true);
   });
-  faixa.addEventListener("change", () => { if (podeMexer()) { montagemPendente = false; reanalisar(); } });
+  faixa.addEventListener("change", () => { giroDaBarra = null; if (podeMexer()) { montagemPendente = false; reanalisar(); } });
   mostrar(c.degraus ? degrauDe(c, atual) : atual);
   caixa.append(faixa);
   return caixa;
@@ -2978,7 +3143,8 @@ function quadro(agora = performance.now()) {
     // um bloco dentro do outro: os dois em VERMELHO (é erro: não salva nem testa)
     for (const id of analise.cruzados || []) destacar(id, "rgba(239, 68, 68, 0.30)", "rgba(248, 113, 113, 0.95)");
     for (const id of analise.foraDoCampo || []) if (!(analise.cruzados && analise.cruzados.has(id))) destacar(id, "rgba(239, 68, 68, 0.30)", "rgba(248, 113, 113, 0.95)");
-    if (pairando !== null && !marcados.has(pairando)) destacar(pairando, "rgba(167, 139, 250, 0.10)", null);
+    // (o bloco embaixo do mouse fica mais CLARO — 07/12, pedido do usuário: mostra qual vai ser escolhido)
+    if (pairando !== null && !marcados.has(pairando)) destacar(pairando, "rgba(255, 255, 255, 0.22)", "rgba(255, 255, 255, 0.55)");
     // turbos (com as setas, no sentido em que empurram)
     for (const t of p.turbos) {
       ctx.fillStyle = "rgba(245, 158, 11, 0.40)";
@@ -2995,6 +3161,19 @@ function quadro(agora = performance.now()) {
     // BUMPER e CAIXA (com a área dos pedaços tracejada)
     desenharSoltosSimples(ctx, p, paleta, cam.zoom, true);
     desenharPortaisSimples(ctx, p, cam.zoom, segundos, arraste && arraste.juntarCom != null ? arraste.juntarCom : null);
+    desenharBotoesEPortasSimples(ctx, p, cam.zoom);
+    // (a PORTA aberta: tracejada onde ela vai parar, com a seta — só no editor)
+    if (p.portas && p.portas.length) {
+      ctx.save(); ctx.setLineDash([8 / cam.zoom, 6 / cam.zoom]); ctx.lineWidth = 2 / cam.zoom; ctx.strokeStyle = "rgba(245, 158, 11, 0.85)"; ctx.fillStyle = "rgba(245, 158, 11, 0.85)";
+      for (const q of p.portas) {
+        const fim = q.comprimento * q.lado, c = contornoDaPorta(q, fim);
+        ctx.beginPath(); c.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.stroke();
+        const [ex, ey] = [q.eixo[0] * q.lado, q.eixo[1] * q.lado], a = q.comprimento * 0.55, b = q.comprimento * 0.85, ax = q.centro[0] + ex * a, ay = q.centro[1] + ey * a, bx = q.centro[0] + ex * b, by = q.centro[1] + ey * b, s = 9 / cam.zoom;
+        ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(bx + ex * s, by + ey * s); ctx.lineTo(bx - ey * s * 0.7, by + ex * s * 0.7); ctx.lineTo(bx + ey * s * 0.7, by - ex * s * 0.7); ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+    }
     // ROLETA: o rotor gira (no ritmo de verdade) para ver o movimento
     for (const ro of p.rotores || []) {
       ctx.strokeStyle = css(paleta.paredeTopo); ctx.fillStyle = css(paleta.paredeTopo); ctx.lineWidth = ro.espessura;

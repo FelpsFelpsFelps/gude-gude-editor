@@ -16,6 +16,8 @@
 // Coordenadas em px, y para baixo. A tartaruga começa virada para a direita.
 
 import { ESPESSURA, GARGALO, NARIZ_DA_DIVISAO, RAIO, gradeDaLargada } from "./fisica.js";
+const VAO_DO_PINO = 3 * RAIO;
+const FILEIRAS_DOS_ESPALHADOS = 1.25;   // (o Pinos: a distância entre as fileiras × 1,25 — 04/12, pedido do usuário)   // (1,5 bolinha: o menor vão entre um pino espalhado e a parede)
 
 const rad = (g) => (g * Math.PI) / 180;
 // (02/12, pedido do usuário — "bem mais arredondadas", a versão C da prévia: 60 → 120)
@@ -89,6 +91,8 @@ export const BOCA_DO_FUNIL = { fundo: 50, empurrao: 4 };
 // largura dele com o de baixo `altura` px acima do chão (a bolinha sai do meio e
 // cai: `quedaPassos` passos para cair `altura`, mais se for mais alto); `tunel`
 // = meia profundidade do túnel (o desenho)
+// A parede de dentro de uma curva fica a pelo menos isso do centro (04/12; ver curva)
+const DENTRO_MINIMO = 30;
 export const PORTAL = { antes: 70, fundo: 50, altura: 60, tunel: 16, quedaPassos: 24 };
 export class Tartaruga {
   constructor(largura) {
@@ -108,6 +112,8 @@ export class Tartaruga {
     this.caixas = [];               // CAIXA: {centro, lado, area, pedacos, tempo, angulo} (física em fisica.js)
     this.portal = null;             // PORTAL AZUL: {linha, centro, dir, W} (física em fisica.js)
     this.saidasDePortal = [];       // PORTAL ROSA: {centro, dir, W} (física em fisica.js)
+    this.botoes = [];               // BOTÃO (07/12): {centro, raio} — par da PORTA pelo número (física em fisica.js)
+    this.portas = [];               // PORTA (07/12): {centro, comprimento, lado} — escorrega quando o botão dela é apertado
   }
   get u() { return [Math.cos(this.t), Math.sin(this.t)]; }
   get n() { return [-Math.sin(this.t), Math.cos(this.t)]; }  // o lado direito (na tela)
@@ -133,10 +139,24 @@ export class Tartaruga {
   // o comprimento do próprio bloco — o S termina sempre dentro dele (antes,
   // quando não cabia, o bloco seguinte começava já na largura final e ficava
   // um degrau ou até uma abertura na parede, como na boca da Roleta).
-  transicao(W0, caber = Infinity) {
+  // PASSA PARA O SEGUINTE (04/12, pedido do usuário — a curva fechada afinando
+  // de uma vez prendia bolinhas): nos trechos (Reta, Curva, Ligação) seguidos de OUTRO trecho da mesma largura (`passa`), se
+  // o S não cabe no bloco, ele NÃO é encurtado (antes ficava espremido e a parede
+  // virava um calombo): o bloco sai com a largura em que parou e o seguinte
+  // continua o MESMO S (continuarTransicao). Quando o S cabe, nada muda.
+  transicao(W0, caber = Infinity, passa = false) {
     if (!(W0 > 0) || Math.abs(W0 - this.W) < 1) return;
-    this.alvo = { W0, W: this.W, L: Math.max(40, Math.min(caber, TRANSICAO.maximo, Math.max(TRANSICAO.minimo, Math.abs(this.W - W0) * TRANSICAO.fator))), feito: 0 };
+    // (passa: o S inteiro, sem encurtar para caber — medido em 04/12: com o S
+    // de 20° a curva curta de 160 → 40 ainda prendia 86 de 100; com o inteiro,
+    // ~13° de cada lado, como na curva longa, que passa 99 de 100)
+    const L = Math.max(40, Math.min(passa ? Infinity : caber, TRANSICAO.maximo, Math.max(TRANSICAO.minimo, Math.abs(this.W - W0) * TRANSICAO.fator)));
+    this.alvo = { W0, W: this.W, L, feito: 0 };
     this.W = W0;
+  }
+  // o S que veio do bloco de antes (ver transicao): continua de onde parou
+  continuarTransicao(s) {
+    this.alvo = { W0: s.W0, W: this.W, L: s.L, feito: s.feito };
+    this.W = this.larguraNaTransicao(0);
   }
   // a largura depois de andar mais "s" px na transição
   larguraNaTransicao(s) {
@@ -388,11 +408,14 @@ export class Tartaruga {
     const dentro = [], fora = [];
     // (com transição: a largura vai mudando pela curva, no "S" da transição)
     const comprimento = R * rad(graus), W0 = this.W;
+    // a parede de dentro nunca passa do centro (04/12: chegando um corredor bem
+    // mais largo que a curva, com raio pequeno, ela dava a volta — o "gancho")
+    const rDentro = (Wk) => Math.max(R - Wk / 2, DENTRO_MINIMO);
     for (let k = 0; k <= passos; k++) {
       const f = f0 + lado * rad(graus) * (k / passos);
       const Wk = this.alvo ? this.larguraNaTransicao(comprimento * (k / passos)) : W0;
-      dentro.push(ponto(f, R - Wk / 2)); fora.push(ponto(f, R + Wk / 2));
-      if (k > 0 && !semDentro) this[qualDentro].push(ponto(f, R - Wk / 2));
+      dentro.push(ponto(f, rDentro(Wk))); fora.push(ponto(f, R + Wk / 2));
+      if (k > 0 && !semDentro) this[qualDentro].push(ponto(f, rDentro(Wk)));
       if (k > 0 && !semFora) this[qualFora].push(ponto(f, R + Wk / 2));
       if (k > 0) this.andou(ponto(f, R));
     }
@@ -444,6 +467,36 @@ export class Tartaruga {
   // fileiras alternadas por toda a largura) desviam pelo caminho.
   // postes: {espaco, raio}; obstaculos: polígonos (s ao longo do trecho
   // inteiro, l para o lado), arredondados (pino perto de pedra sai).
+  // PINOS ESPALHADOS ATÉ A PAREDE (04/12, pedido do usuário: "os pinos chegarem
+  // mais perto da parede para não ter bolinhas passando pelo canto ... espaçar
+  // mais os pinos sem adicionar novos"; só o Pinos, o salao_pinos). A mesma
+  // quantidade de pinos (ou menos) das 2 fileiras da grade de sempre, agora de
+  // parede a parede: a fileira A com `a` pinos a cada D e a B com `a + 1` no meio
+  // deles — a parede fica onde ficaria a próxima coluna de pinos, então o canto
+  // é igual a qualquer vão do meio (sem faixa livre junto da parede). O vão do
+  // pino até a parede (medido de lado, na inclinação da parede) nunca fica
+  // abaixo de VAO_DO_PINO (1,5 bolinha): menos que isso prende numa cunha.
+  espalharPinos(em, s, c, meia, hw, espaco, raio, linha, grade) {
+    // (a grade — quantos por fileira e o passo D — sai da parte LARGA e vale
+    // para o salão todo: nas partes inclinadas fica só o que cabe, sem bagunçar)
+    const perto = (ESPESSURA / 2 + raio + VAO_DO_PINO) * Math.hypot(1, Math.abs(meia(s + 1) - meia(s - 1)) / 2), limite = meia(s) - perto;
+    if (limite < 0) return;
+    const B = linha % 2 === 1, { a, D, M } = grade;
+    for (let i = 1; i <= (B ? a + 1 : a); i++) {
+      const l = -M + D * (B ? i - 0.5 : i);
+      if (Math.abs(l) <= limite + 1e-6) this.postes.push([...em(s, c + l), raio]);
+    }
+  }
+  // a grade dos pinos espalhados, medida no meio da parte larga
+  gradeDosPinos(meia, s, espaco, raio, margem) {
+    const M = meia(s), hw = M - margem;
+    const conta = (desloc) => Math.max(0, Math.floor((hw - desloc) / espaco) - Math.ceil((-hw - desloc) / espaco) + 1);
+    const total = hw < 0 ? 0 : conta(0) + conta(espaco / 2), perto = ESPESSURA / 2 + raio + VAO_DO_PINO;
+    let a = Math.max(0, Math.floor((total - 1) / 2));
+    while (a > 0 && M / (a + 1) < perto) a--;   // (a fileira B, a mais perto da parede, fica a D/2 dela)
+    return { a, D: (2 * M) / (a + 1), M };
+  }
+
   salao({ largura, comprimento, entrada = 240, saida = 260, desvio = 0, postes = null, obstaculos = [], minimo = true, canto = 140, amortecedores = true, larguraFinal = null, inicioDosPinos = null }) {
     // (alarga a partir da largura de agora; com transição, sai na largura do
     // bloco — não na de quem veio antes)
@@ -479,8 +532,10 @@ export class Tartaruga {
       // vão entre pino e parede de pelo menos ~3 bolinhas (não prende ninguém)
       const margem = raio + 55 * GARGALO;   // (o vão até a parede cresce com a bolinha)
       let linha = 0;
-      for (let s = inicioDosPinos ?? entrada * 0.55; s <= total - saida * 0.4; s += espaco * 0.87, linha++) {
+      const grade = postes.espalhar ? this.gradeDosPinos(meia, entrada + comprimento / 2, espaco, raio, margem) : null;
+      for (let s = inicioDosPinos ?? entrada * 0.55; s <= total - saida * 0.4; s += espaco * 0.87 * (grade ? FILEIRAS_DOS_ESPALHADOS : 1), linha++) {   // (espalhados: fileiras mais longe uma da outra — 04/12, pedido do usuário: "mais espaçado no comprimento")
         const hw = meia(s) - margem, c = centro(s);
+        if (grade) { this.espalharPinos(em, s, c, meia, hw, espaco, raio, linha, grade); continue; }
         if (hw < 0) continue;
         // fileiras alternadas, centradas no eixo (simétricas dos dois lados)
         const desloc = (linha % 2) * espaco / 2;
@@ -968,7 +1023,7 @@ export class Tartaruga {
       limites: { x1: caixa.x1 - 400, y1: caixa.y1 - 400, x2: caixa.x2 + 400, y2: caixa.y2 + 400 },
       caminho: this.caminho, blocos: this.blocos,
       rotores: this.rotores, canhoes: this.canhoes, funis: this.funis, bumpers: this.bumpers, caixas: this.caixas, arco: this.arco, saidasExtras: this.saidasExtras,
-      portal: this.portal, saidasDePortal: this.saidasDePortal,
+      portal: this.portal, saidasDePortal: this.saidasDePortal, botoes: this.botoes, portas: this.portas,
     };
   }
 }
