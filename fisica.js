@@ -264,6 +264,7 @@ export function criarMundo(RAPIER, pista, { ajuste = AJUSTE_PADRAO } = {}) {
                 // (a grade dos pisos usa a mesma função: precisa de {poligono} e a grade aumentada
                 // pela beirada, para achar o piso de quem está na borda)
                 gradeDosPisos: pista.pisos ? montarGrade(pista.pisos.map((p) => ({ poligono: p })), BEIRADA + 2) : null,
+                gradeDosPortais: montarGradeDosPortais(pista.portais),
                 gradeDosTurbos: pista.turbos && pista.turbos.length ? montarGrade(pista.turbos) : null,
                 gradeDasParedes: montarGradeDasParedes(pista.paredes), pontasDasParedes: pontasDasParedes(pista.paredes),
                 narizes: (pista.zonas || []).filter((z) => z.nariz).map((z) => z.nariz.p),   // (as pontas dos narizes das Divisões: sem pulo nelas)
@@ -482,6 +483,40 @@ export function largar(sim) {
   sim.tempoDaLargada = sim.tempo;
   if (sim.porteira) { sim.mundo.removeCollider(sim.porteira, true); sim.porteira = null; }
   for (const b of sim.bolinhas) b.corpo.wakeUp();
+}
+
+// (03/12) Com mil bolinhas e 100 portais distantes, de 13,03 a 6,19 ms
+// por passo. A maioria das bolinhas está longe de todos os portais.
+const CELULA_DOS_PORTAIS = 240;
+const SEM_PORTAIS = [];
+function montarGradeDosPortais(portais) {
+  if (!portais || portais.length < 8) return null;
+  const formas = [];
+  for (const { linha, centro, dir, W, fundo } of portais) {
+    if (linha?.length !== 4 || !linha.every((v) => Math.abs(v) < 1_000_000)) return null;
+    const [x1, y1, x2, y2] = linha;
+    if (Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1)) > CELULA_DOS_PORTAIS * 8) return null;
+    if (!centro?.every(Number.isFinite) || !dir?.every(Number.isFinite) ||
+        !Number.isFinite(W) || !Number.isFinite(fundo || 0) || Math.abs(Math.hypot(...dir) - 1) > 1e-9) return null;
+    // A bolinha atrás do portão pode entrar sem cruzar a linha.
+    const [x, y] = centro, [ux, uy] = dir, m = W / 2, f = (fundo || 0) + RAIO;
+    const caixa = [[x1, y1], [x2, y2]];
+    for (const avanco of [0, f]) for (const lado of [-m, m]) {
+      caixa.push([x + ux * avanco - uy * lado, y + uy * avanco + ux * lado]);
+    }
+    if (caixa.some((p) => p.some((v, i) => Math.abs(v - centro[i]) > CELULA_DOS_PORTAIS * 8))) return null;
+    formas.push({ poligono: caixa });
+  }
+  // A folga protege os cruzamentos nas pontas contra arredondamento.
+  return montarGrade(formas, 1, CELULA_DOS_PORTAIS);
+}
+
+function portaisNaCelula(grade, b) {
+  if (!grade) return null;
+  const i = Math.floor(b.x / CELULA_DOS_PORTAIS), j = Math.floor(b.y / CELULA_DOS_PORTAIS);
+  // Se o segmento sair da célula, confere a lista inteira na ordem original.
+  if (Math.floor(b.ax / CELULA_DOS_PORTAIS) !== i || Math.floor(b.ay / CELULA_DOS_PORTAIS) !== j) return null;
+  return grade.get(i * 65536 + j) || SEM_PORTAIS;
 }
 
 // Cruzou a linha (de (ax, ay) até (x, y) neste passo)? Devolve a fração do passo ou null
@@ -1131,7 +1166,10 @@ export function passo(sim) {
       // aqui ela não está voando) = aparece no rosa e cai dele (ver atravessarPortal)
       if (pista.portais && pista.portais.length) {
         let foi = false;
-        for (const a of pista.portais) {
+        const perto = portaisNaCelula(sim.gradeDosPortais, b);
+        const total = perto ? perto.length : pista.portais.length;
+        for (let j = 0; j < total; j++) {
+          const a = pista.portais[perto ? perto[j] : j];
           // (QUEDA DE BLOCOS: o Azul caído ou o Rosa caído — ele cai com o bloco embaixo dele — não leva mais)
           if (a.saida < 0 || (sim.blocosCaidos && (sim.blocosCaidos.has(a.bloco) || sim.blocosCaidos.has(pista.saidasDePortal[a.saida].bloco)))) continue;
           // ATRÁS DO PORTÃO (03/12, pedido do usuário: "se alguma bolinha cair
