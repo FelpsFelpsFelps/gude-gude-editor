@@ -1993,9 +1993,17 @@ function alcaEm(sx, sy) {
 // O ÍMÃ: das conexões livres dos blocos que se mexem, a mais perto de uma
 // conexão livre (de encaixe certo) de um bloco parado. Devolve o giro e o
 // deslocamento que levam o grupo até lá
-function imaPara(movendo) {
+function imaPara(movendo, guardado = {}) {
   if (!$("ed-ima").checked || !analise || !analise.pista) return null;
   const parados = rascunho.blocos.filter((b) => !movendo.has(b.id));
+  // (03/12) Durante o arrasto, só refaz as pontas quando muda um bloco parado.
+  // Na sonda com 200 peças, o ímã passou de 9,4 para 0,36 ms por chamada.
+  const chave = JSON.stringify(parados);
+  if (guardado.chave !== chave) {
+    guardado.conexoes = new Map(parados.map((q) => [q.id, conexoesDoBloco(q)]));
+    guardado.tomadas = new Map();
+    guardado.chave = chave;
+  }
   // (as conexões já ocupadas entre blocos PARADOS não servem)
   const ocupadas = new Set();
   for (const [a, b, i, j] of analise.ligacoes || []) if (!movendo.has(a) && !movendo.has(b)) { ocupadas.add(`${a}:s${i}`); ocupadas.add(`${b}:e${j}`); }
@@ -2008,12 +2016,19 @@ function imaPara(movendo) {
   // PONTA JÁ TOMADA (01/12, o usuário: a reta usou o ímã numa curva já
   // conectada): uma ponta livre que tem a ponta de OUTRA peça parada encostada
   // (a menos de IMA.tomada px, mesmo sem encaixe exato) também conta como ocupada
-  const conexoesParadas = new Map(parados.map((q) => [q.id, conexoesDoBloco(q)]));
+  const conexoesParadas = guardado.conexoes;
   const tomada = (q, p) => {
+    if (guardado.tomadas.has(p)) return guardado.tomadas.get(p);
     for (const [id, k] of conexoesParadas) {
       if (id === q.id) continue;
-      for (const o of [...k.entradas, ...k.saidas]) if (Math.hypot(o.p[0] - p[0], o.p[1] - p[1]) < IMA.tomada) return true;
+      for (const o of [...k.entradas, ...k.saidas]) {
+        if (Math.hypot(o.p[0] - p[0], o.p[1] - p[1]) < IMA.tomada) {
+          guardado.tomadas.set(p, true);
+          return true;
+        }
+      }
     }
+    guardado.tomadas.set(p, false);
     return false;
   };
   for (const id of movendo) {
@@ -2168,7 +2183,7 @@ function comecarAMover(id, wx, wy, shift) {
   mostrarPainel();
   if (!podeMexer()) return;
   const ids = [...marcados], todos = shift || ids.length > 1 ? ids : [...new Set([...ids, ...seguintes(ids), ...ilhaDe(ids)])];
-  arraste = { tipo: "mover", principal: id, ids: todos, inicio: [wx, wy], origens: new Map(todos.map((i) => { const b = blocoPorId(i); return [i, { x: b.x, y: b.y, giro: b.params.giro || 0 }]; })), moveu: false };
+  arraste = { tipo: "mover", principal: id, ids: todos, inicio: [wx, wy], origens: new Map(todos.map((i) => { const b = blocoPorId(i); return [i, { x: b.x, y: b.y, giro: b.params.giro || 0 }]; })), moveu: false, pontasParadas: {} };
 }
 tela.addEventListener("pointermove", (e) => {
   if (dedos.has(e.pointerId)) dedos.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -2223,7 +2238,7 @@ tela.addEventListener("pointermove", (e) => {
     // (o ajuste de reta do encaixe duplo é refeito a cada movimento: primeiro
     // volta o comprimento de antes)
     if (arraste.ajuste) { const r = blocoPorId(arraste.ajuste.bloco); if (r) r.params.comprimento = arraste.ajuste.antes; arraste.ajuste = null; }
-    const ima = imaPara(new Set(arraste.ids));
+    const ima = imaPara(new Set(arraste.ids), arraste.pontasParadas);
     arraste.ima = ima;
     if (ima && ima.ajuste) {
       const r = blocoPorId(ima.ajuste.bloco);
@@ -2403,6 +2418,7 @@ function comecarArrasteDaBiblioteca(tipo, e, extra = {}) {
   if (jaTem(tipo)) { recado(`A pista só pode ter ${nomeDoUnico(tipo)}.`, "aviso"); return; }
   const x0 = e.clientX, y0 = e.clientY;
   let novo = null;
+  const pontasParadas = {};
   document.body.classList.add("ed-soltando");
   const naArea = (ev) => { const r = tela.getBoundingClientRect(), a = areaLivre(); const sx = ev.clientX - r.left, sy = ev.clientY - r.top; return sx > a.x1 && sx < a.x2 && sy > a.y1 && sy < a.y2 + 120; };
   const mover = (ev) => {
@@ -2423,7 +2439,7 @@ function comecarArrasteDaBiblioteca(tipo, e, extra = {}) {
     novo.params.giro = GIRO_DO_EDITOR;
     centralizar(novo, wx, wy);
     reanalisarRapido();
-    const ima = def.solto ? null : imaPara(new Set([novo.id]));
+    const ima = def.solto ? null : imaPara(new Set([novo.id]), pontasParadas);
     if (ima) {
       const [px, py] = ima.de, a = ima.giro, co = Math.cos(a), si = Math.sin(a), rx = novo.x - px, ry = novo.y - py;
       novo.x = ima.para[0] + rx * co - ry * si; novo.y = ima.para[1] + rx * si + ry * co;
