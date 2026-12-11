@@ -847,6 +847,10 @@ export function desenharQuadro(d, ctx, cam, w, h, dpr, sim, fracao, agora, antes
   // LADRILHOS (desempenho, 28/11: redesenhá-la a cada quadro custava ~20 ms
   // de placa de vídeo de perto). O desenho é o mesmo (desenharPlataforma).
   // d.direto = sem ladrilhos e sem atlas (o jeito antigo, para comparar).
+  // (o vermelho de quem JÁ CAIU vai POR BAIXO da plataforma — 08/12: um bloco caído
+  // em cima de outro que continua de pé, ENCONTRO DE PISTAS, deixava o vermelho
+  // cobrindo a pista que ainda existe e as bolinhas andavam "no vermelho")
+  if (queda) desenharCaidos(d, ctx, vis, sim, alto, fracao, queda, cam.zoom);
   if (d.direto || pula.size) desenharPlataforma(d, ctx, cam.zoom, pula, null);
   else desenharLadrilhos(d, ctx, z, dpr, vis);
   if (queda) desenharQuedaDosBlocos(d, ctx, z, dpr, vis, sim, alto, fracao, queda, cam.zoom);
@@ -1110,6 +1114,27 @@ export function desenharQuadro(d, ctx, cam, w, h, dpr, sim, fracao, agora, antes
     }
     ctx.globalAlpha = 1;
   }
+  // A porteira fechada (o roxo da corrida atual) — 09/12, visto pelo usuário: ANTES
+  // do portal (o rosa posto no Começo ficava com a linha passando por cima dele)
+  if (sim.porteira && pista.porteira) {
+    const [x1, y1, x2, y2] = pista.porteira;
+    for (let a = 0; a <= ALTURA_DAS_PECAS; a += passo) {
+      const [ox, oy] = alto(a);
+      ctx.strokeStyle = a >= ALTURA_DAS_PECAS - passo ? "#c4b5fd" : "#6d4fc4"; ctx.lineWidth = ESPESSURA;
+      ctx.beginPath(); ctx.moveTo(x1 + ox, y1 + oy); ctx.lineTo(x2 + ox, y2 + oy); ctx.stroke();
+    }
+  }
+  // PORTAL ROSA (09/12, visto pelo usuário): quem saiu dele para o lado de LONGE da
+  // câmera (atrás do círculo) vai ANTES do rosa, que cobre o que está atrás dele;
+  // quem saiu para o lado da câmera continua depois, na frente
+  if (pista.saidasDePortal && pista.saidasDePortal.length) {
+    const [fx, fy] = alto(1);
+    for (const v of voando) {
+      const s = v[0].voo && v[0].voo.portal;
+      if (!s || jaDesenhadas.has(v[0]) || vaoCair.has(v[0])) continue;
+      if ((v[1] - s.centro[0]) * fx + (v[2] - s.centro[1]) * fy > 0) { desenharVoando(...v); jaDesenhadas.add(v[0]); }
+    }
+  }
   // PORTAL: a frente do azul e o rosa inteiro (no ar, por cima; quem cai dele vem depois, na frente)
   if (pista.portais && pista.portais.length) desenharPortais(ctx, d, alto, agora, vis, "frente", caidos, queda, cam.zoom);
   for (const v of voando) if (!jaDesenhadas.has(v[0])) desenharVoando(...v);
@@ -1165,15 +1190,6 @@ export function desenharQuadro(d, ctx, cam, w, h, dpr, sim, fracao, agora, antes
     ctx.drawImage(luzDaBolinha, x0 + ox - r, y0 + oy - r, r * 2, r * 2);
     ctx.globalAlpha = 1;
     if (destaque) { ctx.strokeStyle = "#ffffff"; ctx.lineWidth = Math.max(2, r * 0.28); ctx.beginPath(); ctx.arc(x0 + ox, y0 + oy, r + ctx.lineWidth * 0.6, 0, Math.PI * 2); ctx.stroke(); }
-  }
-  // A porteira fechada (o roxo da corrida atual)
-  if (sim.porteira && pista.porteira) {
-    const [x1, y1, x2, y2] = pista.porteira;
-    for (let a = 0; a <= ALTURA_DAS_PECAS; a += passo) {
-      const [ox, oy] = alto(a);
-      ctx.strokeStyle = a >= ALTURA_DAS_PECAS - passo ? "#c4b5fd" : "#6d4fc4"; ctx.lineWidth = ESPESSURA;
-      ctx.beginPath(); ctx.moveTo(x1 + ox, y1 + oy); ctx.lineTo(x2 + ox, y2 + oy); ctx.stroke();
-    }
   }
 }
 // A PLATAFORMA (tudo o que fica parado embaixo das bolinhas). zoom = o da
@@ -1579,8 +1595,12 @@ function formasDoBloco(d, id) {
   if (f) return f;
   const P = d.pista, chao = new Path2D(), paredes = new Path2D(), pols = [];
   let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity, algum = false;
-  (P.pisos || []).forEach((q, i) => {
+  (P.pisos || []).forEach((q0, i) => {
     if (P.blocoDoPiso[i] !== id) return;
+    // (o piso no MESMO sentido de todos — d.pisos, de preparar: 08/12, o vermelho do
+    // bloco caído tinha BURACOS onde dois pedaços de chão de sentidos contrários se
+    // sobrepunham — o "nonzero" anulava os dois, como no ENCONTRO DE PISTAS de 02/12)
+    const q = (d.pisos && d.pisos[i]) || q0;
     algum = true; pols.push(q);
     chao.moveTo(q[0][0], q[0][1]); for (let k = 1; k < q.length; k++) chao.lineTo(q[k][0], q[k][1]); chao.closePath();
     for (const [x, y] of q) { x1 = Math.min(x1, x); y1 = Math.min(y1, y); x2 = Math.max(x2, x); y2 = Math.max(y2, y); }
@@ -1763,14 +1783,14 @@ function sombraVermelha(d, f) {
   return f.sombraVermelha;
 }
 const naTela = (c, vis) => !(c.x2 < vis.x1 || c.x1 > vis.x2 || c.y2 < vis.y1 || c.y1 > vis.y2);
-function desenharQuedaDosBlocos(d, ctx, z, dpr, vis, sim, alto, fracao, queda, zoom) {
-  // os que já caíram: o cenário, quem cai por ali, o vermelho fraco e o contorno
+// os que já caíram: o cenário, quem cai por ali, o vermelho fraco e o contorno
+// (desenhado ANTES da plataforma: o que continua de pé fica por cima)
+function desenharCaidos(d, ctx, vis, sim, alto, fracao, queda, zoom) {
   if (queda.caidos && queda.caidos.size) {
     // (o lado, a sombra, as paredes e as emendas já saíram dos ladrilhos: aqui
     // só o miolo, num vermelho liso sem a textura do cenário, e o contorno)
     // (o caminho de todos os caídos é feito uma vez a cada bloco que cai, não a
     // cada quadro — 02/12, medido: juntar as Ligações, com centenas de pontos, a cada quadro)
-    const sumindo = [];   // ([foto, 0→1])
     const fundo = css(d.corDoCenario || d.paleta.terreno), vermelho = "rgba(239, 68, 68, 0.38)";
     if (!d.caminhoDosCaidos || d.caminhoDosCaidos.n !== queda.caidos.size) {
       const miolo = new Path2D(), contorno = new Path2D();
@@ -1783,10 +1803,6 @@ function desenharQuedaDosBlocos(d, ctx, z, dpr, vis, sim, alto, fracao, queda, z
       d.caminhoDosCaidos = { n: queda.caidos.size, miolo, contorno, algum };
     }
     const { miolo, contorno, algum } = d.caminhoDosCaidos;
-    if (d.fotos) for (const [id, foto] of d.fotos) {
-      const passou = queda.agora - (queda.hora.get(id) ?? -99);
-      if (passou < FADE_DO_BLOCO) sumindo.push([foto, Math.max(0, passou / FADE_DO_BLOCO)]); else d.fotos.delete(id);
-    }
 
     if (algum) {
       ctx.save();
@@ -1802,7 +1818,16 @@ function desenharQuedaDosBlocos(d, ctx, z, dpr, vis, sim, alto, fracao, queda, z
       ctx.stroke(contorno);
       ctx.restore();
     }
+  }
+}
+function desenharQuedaDosBlocos(d, ctx, z, dpr, vis, sim, alto, fracao, queda, zoom) {
+  if (queda.caidos && queda.caidos.size) {
     // (o FADE: a foto do bloco inteiro sumindo por cima)
+    const sumindo = [];   // ([foto, 0→1])
+    if (d.fotos) for (const [id, foto] of d.fotos) {
+      const passou = queda.agora - (queda.hora.get(id) ?? -99);
+      if (passou < FADE_DO_BLOCO) sumindo.push([foto, Math.max(0, passou / FADE_DO_BLOCO)]); else d.fotos.delete(id);
+    }
     for (const [foto, e] of sumindo) {
       ctx.globalAlpha = 1 - e;
       ctx.drawImage(foto.canvas, foto.x0, foto.y0, foto.w, foto.h);
@@ -2545,7 +2570,7 @@ export function posicaoDaQueda(d, sim, q, fracao = 0) {
   const h = RAIO - desce, ox = -v.lateral * h, oy = -v.camera * h;
   const anda = t * (1 - 0.2 * Math.min(1, t / DURACAO_DA_QUEDA)), x0 = q.ax ?? q.x, y0 = q.ay ?? q.y;
   // (fica inteira no começo da queda e some no fim)
-  return { x: x0 + q.vx * anda + ox, y: y0 + q.vy * anda + oy, alfa: Math.max(0, Math.min(1, 1.6 * (1 - t / DURACAO_DA_QUEDA))) };
+  return { x: x0 + q.vx * anda + ox, y: y0 + q.vy * anda + oy, h, alfa: Math.max(0, Math.min(1, 1.6 * (1 - t / DURACAO_DA_QUEDA))) };
 }
 function desenharQuedas(d, ctx, sim, alto, frente, fracao = 0) {
   const v = d.visual;
@@ -2557,10 +2582,16 @@ function desenharQuedas(d, ctx, sim, alto, frente, fracao = 0) {
     // caía para 60% da velocidade de uma vez — a 144 Hz, quadros com 0 px)
     if ((sim.passos + fracao - q.passo) / 60 > DURACAO_DA_QUEDA) continue;
     if (q.frente === undefined) q.frente = !caiuComOBloco(d, q) && caiPelaFrente(sim, q, v);
-    if (q.frente !== frente) continue;
-    if (d.sumiramNoAr && d.sumiramNoAr.has(q.id)) continue;   // (CHOQUE NO AR: já sumiu no fade)
-    const b = sim.bolinhas[q.id], p = posicaoDaQueda(d, sim, q, fracao);
+    // (09/12, visto pelo usuário: quem cai pela frente e, descendo, passa por cima de
+    // OUTRA pista — que está mais perto da câmera — aparecia por cima dela; já
+    // abaixo do chão e com chão no ponto em que é desenhada = vai para trás da
+    // plataforma até o fim da queda, e a pista a cobre)
+    const p = posicaoDaQueda(d, sim, q, fracao);
     if (!p) continue;
+    if (q.frente && !q.paraTras && p.h < 0 && emCimaDoPiso(sim, p.x, p.y)) q.paraTras = true;
+    if ((q.frente && !q.paraTras) !== frente) continue;
+    if (d.sumiramNoAr && d.sumiramNoAr.has(q.id)) continue;   // (CHOQUE NO AR: já sumiu no fade)
+    const b = sim.bolinhas[q.id];
     const { x, y } = p;
     ctx.globalAlpha = p.alfa;
     // (no giro em que estava — pedido do usuário, 30/11: caía "de pé", na
@@ -2716,11 +2747,23 @@ export function desenharFunilSimples(g, f, paleta, z) {
   g.fillStyle = css(paleta.posteTopo); caminhoDaBoca(g, f, 7); g.fill();
   g.fillStyle = "#07070a"; caminhoDaBoca(g, f, -1); g.fill();
 }
+// (o sinal diz o sentido do contorno; a mesma conta do preparar)
+function areaDoPiso(q) {
+  let a = 0;
+  for (let i = 0, j = q.length - 1; i < q.length; j = i++) a += (q[j][0] - q[i][0]) * (q[j][1] + q[i][1]);
+  return a;
+}
 // o desenho da miniatura com a escala z já posta em g
 function desenharMiniatura(g, p, paleta, z) {
   g.fillStyle = css(paleta.chao); g.strokeStyle = css(paleta.chao); g.lineWidth = 24; g.lineJoin = "round";
   g.beginPath();
-  for (const q of p.pisos) { g.moveTo(...q[0]); for (let i = 1; i < q.length; i++) g.lineTo(...q[i]); g.closePath(); }
+  // (09/12: todos os pisos no MESMO sentido, como no desenho grande — pistas
+  // POR DENTRO de outras: dois pisos de sentidos opostos se anulavam no
+  // preenchimento e a thumbnail ficava com buracos/faixas sem chão)
+  for (const piso of p.pisos) {
+    const q = areaDoPiso(piso) < 0 ? [...piso].reverse() : piso;
+    g.moveTo(...q[0]); for (let i = 1; i < q.length; i++) g.lineTo(...q[i]); g.closePath();
+  }
   g.fill(); g.stroke();
   g.fillStyle = "rgba(245, 158, 11, 0.6)";
   for (const t of p.turbos || []) { g.beginPath(); t.poligono.forEach((q, i) => (i ? g.lineTo(...q) : g.moveTo(...q))); g.closePath(); g.fill(); }

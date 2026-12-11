@@ -28,6 +28,7 @@
 
 import { PORTAL, Tartaruga, centroDoFunil3d, maximoDaMira, profundidadeDaLargada } from "./tartaruga.js";
 import { ESPESSURA, GARGALO, RAIO as RAIO_DA_BOLINHA } from "./fisica.js";
+import { ULTIMA_VERSAO_SEM_S_NO_PORTAL, versaoDepoisDe } from "./versao.js";
 
 // O tema padrão (pedido do usuário, 28/11: o CLÁSSICO como fundo de tudo;
 // antes era o Espacial). Pista sem tema usa este.
@@ -608,12 +609,17 @@ const PASSA_O_S = new Set(["reta", "curva", "ligacao"]);
 // Tartaruga.transicao e PASSA_O_S) — só vale se este bloco é um trecho e a
 // largura dele é a do fim desse S. passa: o bloco SEGUINTE é um trecho da mesma
 // largura (só então o S pode passar para ele; senão é encurtado, como sempre).
-export function geometriaDoBloco(tipo, params, quantas = 1000, larguraDeEntrada = null, segue = null, passa = false) {
+export function geometriaDoBloco(tipo, params, quantas = 1000, larguraDeEntrada = null, segue = null, passa = false, sInteiro = false) {
   const p = parametrosDoBloco(tipo, params), def = BLOCOS[tipo];
   const W0 = def.inverso || def.semEntrada || def.solto || !("corredor" in p) || !(larguraDeEntrada > 0) || Math.abs(larguraDeEntrada - p.corredor) < 1 ? null : Math.round(larguraDeEntrada);
   if (!W0 || !PASSA_O_S.has(tipo) || !segue || Math.abs(segue.W - p.corredor) >= 1) segue = null;
   passa = !!(passa && PASSA_O_S.has(tipo));
-  const chave = `${tipo}|${quantas}|${W0}|${segue ? `${segue.W0},${segue.L},${segue.feito}` : ""}|${passa ? 1 : 0}|${JSON.stringify({ ...p, giro: 0 })}`;
+  // (PORTAL AZUL, 09/12, visto pelo usuário: encaixado numa peça larga — o Começo:
+  // Reto tem 800 —, o S de 800 para 160 cabia em ~70 px e virava um "canto";
+  // o portal cresce para caber um S arredondado (ver caber, abaixo). Só nas pistas
+  // feitas depois da ULTIMA_VERSAO_SEM_S_NO_PORTAL: as de antes não mudam)
+  sInteiro = !!(sInteiro && W0 && def.portal === "entrada");
+  const chave = `${tipo}|${quantas}|${W0}|${segue ? `${segue.W0},${segue.L},${segue.feito}` : ""}|${passa ? 1 : 0}|${sInteiro ? 1 : 0}|${JSON.stringify({ ...p, giro: 0 })}`;
   if (cache.has(chave)) return cache.get(chave);
   let g;
   if (def.inverso) g = inverter(geometriaDoBloco(def.inverso, params, quantas));
@@ -624,7 +630,10 @@ export function geometriaDoBloco(tipo, params, quantas = 1000, larguraDeEntrada 
     // medido, o caminho dele até a linha é quase 0 e o S virava um funil de 40 px:
     // 02/12, o usuário viu "muito feia" com uma reta larga antes do Final)
     let caber = Infinity;
-    if (W0 && !def.final) {
+    // (o S do PORTAL: do tamanho da diferença de largura, no mínimo 300 — 800 → 160
+    // em 640 px, ombros de ~45° arredondados; o S de sempre, 4×, dava 2.000 px)
+    if (sInteiro) caber = Math.max(300, Math.abs(W0 - (p.corredor ?? 160)));
+    if (W0 && !def.final && !sInteiro) {
       const t0 = new Tartaruga(p.corredor ?? 160);
       if (!def.semEntrada && !def.solto) t0.comecarBordas();
       def.aplicar(t0, p, { quantas });
@@ -801,6 +810,7 @@ export function montarPista(definicao, { quantas = 1000, lados = true, campo = 0
   if (!finais.length) erros.push({ texto: "Falta o Final.", semFinal: true });   // (só isso: pedido do usuário, 30/11; semFinal: o TESTE deixa rodar assim — 01/12)
   if (finais.length > 1) erros.push({ texto: "Só pode haver uma chegada: o Final: Reta ou o Final: Arco.", bloco: finais[1].id });
   const pista = { nome: (definicao && definicao.nome) || "Pista", tema: (definicao && definicao.tema) || TEMA_DE_CIMA, modo: "cima",
+                  jogo: definicao && typeof definicao.jogo === "string" ? definicao.jogo : null,   // (09/12: a versão em que foi feita — o rebote do BUMPER, ver versao.js)
                   paredes: [], ladoDasParedes: [], blocoDaParede: [], blocoDoPiso: [], blocoDoPoste: [], blocoDoObstaculo: [], postes: [], zonas: [], pisos: [], obstaculos: [], turbos: [], rotores: [], canhoes: [], funis: [], bumpers: [], caixas: [], arco: null, blocos: [], caminho: [], portais: [], saidasDePortal: [], botoes: [], portas: [] };
   const info = new Map(), chaoDosBlocos = new Map();
   // As conexões de cada bloco e as LIGAÇÕES: uma saída exatamente numa entrada
@@ -837,11 +847,12 @@ export function montarPista(definicao, { quantas = 1000, lados = true, campo = 0
     const pn = parametrosDoBloco(n.tipo, n.params), pb = parametrosDoBloco(b.tipo, b.params);
     return Math.abs(pn.corredor - pb.corredor) < 1;
   };
+  const sInteiro = !!(definicao && typeof definicao.jogo === "string" && versaoDepoisDe(definicao.jogo, ULTIMA_VERSAO_SEM_S_NO_PORTAL));   // (o S inteiro no PORTAL — ver geometriaDoBloco)
   for (const b0 of blocos) {
     let b = b0, voltas = 0;
     while (b && PASSA_O_S.has(b.tipo) && voltas++ < blocos.length) {
       let g;
-      try { g = geometriaDoBloco(b.tipo, b.params, quantas, larguraQueChega.get(b.id), sQueChega.get(b.id), passaDe(b)); } catch (erro) { break; }
+      try { g = geometriaDoBloco(b.tipo, b.params, quantas, larguraQueChega.get(b.id), sQueChega.get(b.id), passaDe(b), sInteiro); } catch (erro) { break; }
       const s = g.saidas[0], n = proximo.get(b.id);
       if (!s || !s.segue || n === undefined || sQueChega.has(n)) break;
       larguraQueChega.set(n, s.W); sQueChega.set(n, s.segue);
@@ -850,7 +861,7 @@ export function montarPista(definicao, { quantas = 1000, lados = true, campo = 0
   }
   for (const b of blocos) {
     let g;
-    try { g = geometriaDoBloco(b.tipo, b.params, quantas, larguraQueChega.get(b.id), sQueChega.get(b.id), passaDe(b)); } catch (erro) { erros.push({ texto: `Não consegui montar ${nomeDoBloco(b.tipo)}.`, bloco: b.id }); continue; }
+    try { g = geometriaDoBloco(b.tipo, b.params, quantas, larguraQueChega.get(b.id), sQueChega.get(b.id), passaDe(b), sInteiro); } catch (erro) { erros.push({ texto: `Não consegui montar ${nomeDoBloco(b.tipo)}.`, bloco: b.id }); continue; }
     const T = transformacao(b), P = T.ponto, D = T.dir;
     const z0 = pista.zonas.length, formas = [];
     for (const z of g.zonas) {

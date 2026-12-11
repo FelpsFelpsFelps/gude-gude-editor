@@ -21,6 +21,7 @@
 // mesma ordem. Mesma pista + mesma semente + mesmo ajuste + mesmo número de
 // passos = mesmo estado. assinatura() resume o estado num número para comparar.
 
+import { reboteDaPista } from "./versao.js";   // (09/12: o rebote do BUMPER pela versão da pista)
 export const ESCALA = 30;            // 30 px = 1 metro (igual à corrida atual)
 // O tamanho das bolinhas (28/11, decisão do usuário depois das medições: era
 // 8,5; agora 10,5 — bolinhas maiores em relação à pista, sem aumentar a pista).
@@ -78,7 +79,8 @@ export function sorteador(semente) {
 function dentroDoPoligono(x, y, p) {
   let dentro = false;
   for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
-    const [xi, yi] = p[i], [xj, yj] = p[j];
+    // (sem desmontar os pares: a mesma conta, ~mais rápida — 08/12; é o trecho mais chamado do passo)
+    const pi = p[i], pj = p[j], xi = pi[0], yi = pi[1], xj = pj[0], yj = pj[1];
     if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) dentro = !dentro;
   }
   return dentro;
@@ -268,10 +270,11 @@ export function criarMundo(RAPIER, pista, { ajuste = AJUSTE_PADRAO } = {}) {
                 gradeDasParedes: montarGradeDasParedes(pista.paredes), pontasDasParedes: pontasDasParedes(pista.paredes),
                 narizes: (pista.zonas || []).filter((z) => z.nariz).map((z) => z.nariz.p),   // (as pontas dos narizes das Divisões: sem pulo nelas)
                 // de que lado de cada parede fica a rampa (blocos.js, ladosDasParedes): 1/−1 = só desse lado, 0 = dos dois, 2 = nenhum
-                ladoDasParedes: Int8Array.from(pista.ladoDasParedes || pista.paredes.map(() => 0)) };
+                ladoDasParedes: Int8Array.from(pista.ladoDasParedes || pista.paredes.map(() => 0)),
+                reboteDoBumper: BUMPER.rebote || reboteDaPista(pista) };   // (09/12: o rebote do BUMPER pela versão da pista)
   // Paredes: cápsulas (pontas redondas: sem quina na emenda) e postes: círculos
   sim.pecas = [];
-  for (const [x1, y1, x2, y2] of pista.paredes) guardarPeca(sim, criarParede(sim, [x1, y1, x2, y2]), Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2));
+  for (const parede of pista.paredes) guardarParede(sim, parede);
   for (const [x, y, r] of pista.postes || []) {
     // (03/12: o pino é LISO — ver ESCORREGAR_NO_PINO; "Min" para valer o 0 dele, não a média com a bolinha)
     const liso = ESCORREGAR_NO_PINO.ligado, desc = RAPIER.ColliderDesc.ball(m(r)).setTranslation(m(x), m(y)).setRestitution(a.quiquePoste)
@@ -368,7 +371,8 @@ export function colocarBolinhas(sim, { quantas = 100, semente = 1, lugares: luga
       .setCcdEnabled(true).setLinearDamping(a.atrito).setAngularDamping(a.giro));
     const colisor = mundo.createCollider(RAPIER.ColliderDesc.ball(m(RAIO)).setRestitution(a.quiqueBolinha).setFriction(0.05).setDensity(1), corpo);
     sim.bolinhas.push({ id: i, corpo, colisor, massa: corpo.mass(), x: x + tx, y: y + ty, ax: x + tx, ay: y + ty, g: 0, ag: 0,
-                        viva: true, chegou: false, tempo: null, parada: 0, lenta: 0 });
+                        viva: true, chegou: false, tempo: null, parada: 0, lenta: 0,
+                        ccd: true });   // (ccd: já nasce aqui — campo novo no meio da corrida mudava o formato do objeto e o V8 desotimizava o passo sem parar; ver CCD_SO_NAS_RAPIDAS)
   }
   sim.faltaram = quantas - n;  // (a largada não coube: o laboratório avisa)
   return sim;
@@ -392,6 +396,30 @@ function guardarPeca(sim, colisor, x1, y1, x2, y2) {
   for (let i = Math.floor(x1 / Q); i <= Math.floor(x2 / Q); i++) for (let j = Math.floor(y1 / Q); j <= Math.floor(y2 / Q); j++) quadrados.push(chaveDoQuadrado(i, j));
   sim.pecas.push({ colisor, quadrados, ligada: true });
 }
+// PAREDE LONGA EM PEDAÇOS (08/12, lag numa pista da comunidade: 14 retas de
+// 2.780 px, inclinadas, lado a lado): o Rapier separa quem pode bater em quem
+// pela CAIXA de cada peça, alinhada aos eixos — a caixa de uma parede longa e
+// inclinada cobre as retas vizinhas e cada bolinha ficava com ~14 paredes para
+// conferir a cada passo (o passo da física ia de ~3 para ~15 ms). Agora a
+// parede vira cápsulas de até PAREDE_EM_PEDACOS.tamanho px, uma na ponta da outra na
+// MESMA linha (as pontas redondas se cobrem: a parede é a mesma, sem emenda).
+// Só os colisores: o desenho, a rampa, o pulo e o mapa usam pista.paredes,
+// que não muda. Uma parede = uma entrada em sim.pecas (com as partes), para os
+// índices da QUEDA DE BLOCOS continuarem valendo.
+export const PAREDE_EM_PEDACOS = { tamanho: 300 };   // (Infinity = uma cápsula por parede, o jeito de antes)
+function guardarParede(sim, [x1, y1, x2, y2]) {
+  const n = Math.max(1, Math.ceil(Math.hypot(x2 - x1, y2 - y1) / PAREDE_EM_PEDACOS.tamanho));
+  if (n === 1) { guardarPeca(sim, criarParede(sim, [x1, y1, x2, y2]), Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)); return; }
+  const Q = QUADRADO_DAS_PECAS, partes = [];
+  for (let k = 0; k < n; k++) {
+    const a = [x1 + ((x2 - x1) * k) / n, y1 + ((y2 - y1) * k) / n], b = [x1 + ((x2 - x1) * (k + 1)) / n, y1 + ((y2 - y1) * (k + 1)) / n];
+    const quadrados = [];
+    for (let i = Math.floor(Math.min(a[0], b[0]) / Q); i <= Math.floor(Math.max(a[0], b[0]) / Q); i++)
+      for (let j = Math.floor(Math.min(a[1], b[1]) / Q); j <= Math.floor(Math.max(a[1], b[1]) / Q); j++) quadrados.push(chaveDoQuadrado(i, j));
+    partes.push({ colisor: criarParede(sim, [a[0], a[1], b[0], b[1]]), quadrados, ligada: true });
+  }
+  sim.pecas.push({ partes, quadrados: [], ligada: true });
+}
 function ligarPecasPerto(sim) {
   const Q = QUADRADO_DAS_PECAS, A = ALCANCE_DAS_PECAS, comBolinha = new Set(), perto = new Set();
   for (const b of sim.bolinhas) if (b.viva) comBolinha.add(chaveDoQuadrado(Math.floor(b.x / Q), Math.floor(b.y / Q)));
@@ -399,11 +427,13 @@ function ligarPecasPerto(sim) {
     const i0 = Math.floor(k / 65536) - 32768, j0 = (k % 65536) - 32768;
     for (let i = i0 - A; i <= i0 + A; i++) for (let j = j0 - A; j <= j0 + A; j++) perto.add(chaveDoQuadrado(i, j));
   }
-  for (const p of sim.pecas) {
-    if (p.caida) continue;   // (QUEDA DE BLOCOS: desligada para sempre)
+  for (const peca of sim.pecas) {
+    if (peca.caida) continue;   // (QUEDA DE BLOCOS: desligada para sempre)
+    for (const p of peca.partes || [peca]) {
     let ligada = false;
     for (const k of p.quadrados) if (perto.has(k)) { ligada = true; break; }
     if (ligada !== p.ligada) { p.colisor.setEnabled(ligada); p.ligada = ligada; }
+    }
   }
 }
 // A largada: as bolinhas numa grade dentro da área (sem uma em cima da
@@ -485,7 +515,11 @@ export function largar(sim) {
 }
 
 // Cruzou a linha (de (ax, ay) até (x, y) neste passo)? Devolve a fração do passo ou null
-function cruzou(ax, ay, x, y, [px, py, qx, qy]) {
+// (DESEMPENHO, 08/12: a linha é lida por índice — desmontar `[px, py, qx, qy]`
+// nos parâmetros criava um objeto por chamada, e ela roda por bolinha × portal:
+// ~6 MB de lixo por passo numa pista com 16 portais. Mesma conta.)
+function cruzou(ax, ay, x, y, linha) {
+  const px = linha[0], py = linha[1], qx = linha[2], qy = linha[3];
   const rx = x - ax, ry = y - ay, sx = qx - px, sy = qy - py;
   const d = rx * sy - ry * sx;
   if (Math.abs(d) < 1e-12) return null;
@@ -700,7 +734,13 @@ function marcarEncostadasNoFunil(sim) {
 // o movimento de lado (tangente) continua. Uma bolinha só é rebatida de novo
 // pelo mesmo bumper depois de BUMPER.espera passos (senão, encostada, ganharia
 // o empurrão a cada passo).
-export const BUMPER = { folga: 2, espera: 8 };
+// REBOTE (09/12, decisão do usuário): "lado" = o de 29/11 (empurrão só de
+// lado, a frente continua) — as pistas feitas até a 2.9; "espelho" = o rebote
+// DE VERDADE — sai com o mesmo ângulo com que chegou, espelhada na linha do
+// centro do bumper até ela, no mínimo a `forca` m/s — as pistas feitas depois.
+// Quem decide é a versão da pista (`reboteDaPista` em versao.js, guardado em
+// sim.reboteDoBumper); `rebote` aqui = forçar um dos dois (só nos testes).
+export const BUMPER = { folga: 2, espera: 8, rebote: null };
 // CAIXA (29/11, pedido do usuário): encostou (folga px), quebra. Os pedaços
 // (polígonos de 5 a 7 lados, `tamanho` × o lado da caixa) VOAM sem bater em
 // nada por `voo` s até um ponto sorteado (semente + caixa) a até `area` px do
@@ -876,6 +916,14 @@ function apertarBotao(sim, u) {
   const q = u.porta >= 0 ? sim.portas[u.porta] : null;
   if (q && !q.caiu && q.inicio === null) q.inicio = sim.passos + 1;
 }
+// CCD SÓ NAS RÁPIDAS (08/12, desempenho): a conferência contínua de colisão do
+// Rapier (CCD) só muda algo em quem anda mais que ~o raio num passo (~21 m/s),
+// mas basta UMA bolinha com ela ligada para o Rapier fazer a conferência toda
+// (medido: ~1 ms por passo com 1000). Fica ligada só acima de `minimo` m/s
+// (16 = 0,27 m por passo, menos que o raio de 0,35: abaixo disso não atravessa
+// parede). Conferido: assinatura IDÊNTICA nas 4 oficiais e na "Vugnaes Sreo".
+// ligado = false: em todas, como antes.
+export const CCD_SO_NAS_RAPIDAS = { ligado: true, minimo: 16 };
 export function passo(sim) {
   const { mundo, ajuste: a, pista } = sim;
   if (!sim.pecasPertoProntas) prepararPecasPerto(sim);
@@ -893,6 +941,10 @@ export function passo(sim) {
     // lado abaixo se nada a mudou no meio — o turbo muda: `v0 = null`)
     let v0 = null;
     if (SALTO_DA_PAREDE.ligado) { v0 = b.corpo.linvel(); b.vx0 = v0.x; b.vy0 = v0.y; }
+    if (CCD_SO_NAS_RAPIDAS.ligado) {
+      const v = v0 || b.corpo.linvel(), rapida = v.x * v.x + v.y * v.y > CCD_SO_NAS_RAPIDAS.minimo * CCD_SO_NAS_RAPIDAS.minimo;
+      if (rapida !== (b.ccd !== false)) { b.corpo.enableCcd(rapida); b.ccd = rapida; }
+    }
     // TURBO: dentro dele, um empurrão a mais (forca, m/s²) na direção dele —
     // que é a do trecho em que ele está (regra de direção). Igual ao turbo da
     // corrida original: força constante enquanto a bolinha está dentro.
@@ -1130,26 +1182,8 @@ export function passo(sim) {
       // PORTAL (02/12): cruzou o portão azul andando para dentro dele (no chão:
       // aqui ela não está voando) = aparece no rosa e cai dele (ver atravessarPortal)
       if (pista.portais && pista.portais.length) {
-        let foi = false;
-        for (const a of pista.portais) {
-          // (QUEDA DE BLOCOS: o Azul caído ou o Rosa caído — ele cai com o bloco embaixo dele — não leva mais)
-          if (a.saida < 0 || (sim.blocosCaidos && (sim.blocosCaidos.has(a.bloco) || sim.blocosCaidos.has(pista.saidasDePortal[a.saida].bloco)))) continue;
-          // ATRÁS DO PORTÃO (03/12, pedido do usuário: "se alguma bolinha cair
-          // ATRÁS do portão, faça ser teletransportada também"): quem está no
-          // chão do fundo fechado (pousou ali de um pulo, canhão ou choque no
-          // ar) vai também, sem precisar cruzar a linha
-          const rx = b.x - a.centro[0], ry = b.y - a.centro[1], atras = rx * a.dir[0] + ry * a.dir[1];
-          const noFundo = atras > 0 && atras <= (a.fundo || 0) + RAIO && Math.abs(-rx * a.dir[1] + ry * a.dir[0]) <= a.W / 2;
-          if (!noFundo) {
-            if (cruzou(b.ax, b.ay, b.x, b.y, a.linha) === null) continue;
-            const v0 = b.corpo.linvel();
-            if (v0.x * a.dir[0] + v0.y * a.dir[1] <= 0) continue;
-          }
-          atravessarPortal(sim, b, a, pista.saidasDePortal[a.saida]);
-          foi = true;
-          break;
-        }
-        if (foi) continue;
+        const a = portalDaBolinha(sim, b, pista);
+        if (a) { atravessarPortal(sim, b, a, pista.saidasDePortal[a.saida]); continue; }
       }
       for (const c of sim.canhoesPerto(b.x, b.y)) {
         if (sim.blocosCaidos && sim.blocosCaidos.has(c.bloco)) continue;   // (QUEDA DE BLOCOS; pista.canhoes é da pista: não marcar nele)
@@ -1189,8 +1223,14 @@ export function passo(sim) {
         // virava gargalo): o empurrão é de lado em relação à direção da pista
         // ali (o lado de onde bateu); para a frente ela continua com o que tinha
         // (sem voltar). Batida bem de frente: o lado sai do número da bolinha.
-        const dz = direcaoNoPonto(sim, b.x, b.y);
-        if (dz) {
+        const espelho = sim.reboteDoBumper === "espelho", dz = espelho ? null : direcaoNoPonto(sim, b.x, b.y);
+        if (espelho) {
+          // (espelha só se vinha para dentro; a velocidade fica no mínimo a força)
+          const vn = Math.min(0, v.x * nx + v.y * ny), ex = v.x - 2 * vn * nx, ey = v.y - 2 * vn * ny;
+          const k = Math.max(Math.hypot(ex, ey), u.forca) / (Math.hypot(ex, ey) || 1);
+          const rx = Math.hypot(ex, ey) ? ex * k : nx * u.forca, ry = Math.hypot(ex, ey) ? ey * k : ny * u.forca;
+          b.corpo.setLinvel({ x: rx, y: ry }, true);
+        } else if (dz) {
           const fx = dz.ux, fy = dz.uy, frente = Math.max(0, v.x * fx + v.y * fy);
           let lado = nx * -fy + ny * fx;
           if (Math.abs(lado) < 0.05) lado = b.id % 2 ? 1 : -1;
@@ -1231,6 +1271,37 @@ export function passo(sim) {
     if (SALTO_DA_PAREDE.ligado && sim.largou) talvezPularAParede(sim, b);
   }
   if (CHOQUE_NO_AR.ligado && sim.canhoes.length > 1) choquesNoAr(sim);
+}
+// O Azul que a bolinha atravessou neste passo (ou null), na ordem de pista.portais.
+// (DESEMPENHO, 08/12: era um laço dentro do `passo`; por bolinha × portal,
+// lá dentro, criava ~2 MB de lixo por passo numa pista com 16 portais. Numa
+// função pequena o V8 otimiza a conta. Mesma ordem e mesma conta de antes.)
+function portalDaBolinha(sim, b, pista) {
+  // (a posição é lida UMA vez: os campos da bolinha guardam número como objeto
+  // e ler de novo a cada portal também criava lixo)
+  const portais = pista.portais, caidos = sim.blocosCaidos, x0 = b.ax, y0 = b.ay, x1 = b.x, y1 = b.y;
+  for (let i = 0; i < portais.length; i++) {
+    const a = portais[i];
+    // (QUEDA DE BLOCOS: o Azul caído ou o Rosa caído — ele cai com o bloco embaixo dele — não leva mais)
+    if (a.saida < 0 || (caidos && (caidos.has(a.bloco) || caidos.has(pista.saidasDePortal[a.saida].bloco)))) continue;
+    // ATRÁS DO PORTÃO (03/12, pedido do usuário: "se alguma bolinha cair
+    // ATRÁS do portão, faça ser teletransportada também"): quem está no
+    // chão do fundo fechado (pousou ali de um pulo, canhão ou choque no
+    // ar) vai também, sem precisar cruzar a linha
+    const c = a.centro, d = a.dir, rx = x1 - c[0], ry = y1 - c[1], atras = rx * d[0] + ry * d[1];
+    const noFundo = atras > 0 && atras <= (a.fundo || 0) + RAIO && Math.abs(-rx * d[1] + ry * d[0]) <= a.W / 2;
+    if (!noFundo) {
+      // (caminho do passo longe da caixa da linha = não cruzou: o cruzamento fica dentro das duas caixas)
+      const L = a.linha;
+      if ((x0 < x1 ? x1 : x0) < (L[0] < L[2] ? L[0] : L[2]) || (x0 < x1 ? x0 : x1) > (L[0] < L[2] ? L[2] : L[0]) ||
+          (y0 < y1 ? y1 : y0) < (L[1] < L[3] ? L[1] : L[3]) || (y0 < y1 ? y0 : y1) > (L[1] < L[3] ? L[3] : L[1])) continue;
+      if (cruzou(x0, y0, x1, y1, L) === null) continue;
+      const v0 = b.corpo.linvel();
+      if (v0.x * d[0] + v0.y * d[1] <= 0) continue;
+    }
+    return a;
+  }
+  return null;
 }
 // PORTAL (02/12, pedido do usuário): a bolinha sai do ROSA com a velocidade
 // que tinha (girada da direção do azul para a do rosa) vezes s.velocidade e
@@ -1574,7 +1645,7 @@ export function derrubarBlocos(sim, ids) {
   // as paredes (a grade do empurrão e do pulo, e o colisor) e os pinos
   const paredes = indices(P.paredes, (_, i) => P.blocoDaParede[i]);
   tirarDaGrade(sim.gradeDasParedes, P.paredes.map(([x1, y1, x2, y2]) => [[x1, y1], [x2, y2]]), paredes, CONTATO + RAMPA.faixa + 1, CELULA_DAS_PAREDES);
-  const desligar = (p) => { if (p && !p.caida) { p.caida = true; p.colisor.setEnabled(false); } };
+  const desligar = (p) => { if (p && !p.caida) { p.caida = true; for (const q of p.partes || [p]) q.colisor.setEnabled(false); } };
   for (const i of paredes) desligar(sim.pecas[i]);
   const nParedes = P.paredes.length, nPostes = (P.postes || []).length;
   (P.blocoDoPoste || []).forEach((id, j) => { if (cai(id)) desligar(sim.pecas[nParedes + j]); });
