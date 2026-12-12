@@ -586,6 +586,7 @@ document.addEventListener("pointerdown", (e) => { if (!$("ed-temas").hidden && !
 // com o último; se mudou, o anterior vai para o histórico. Um gesto inteiro
 // do mouse (arrastar uma barra) vira UM passo. O nome fica de fora.
 const MAXIMO_DO_HISTORICO = 150;
+let gestoDosVoos = null;
 let historico = [], refeitos = [], fotoAtual = null, emGesto = false, gestoGravado = false;
 const fotoDoDesenho = () => JSON.stringify({ tema: rascunho.tema, blocos: rascunho.blocos });
 function anotarMudanca() {
@@ -601,8 +602,8 @@ function anotarMudanca() {
   }
   fotoAtual = f;
 }
-window.addEventListener("pointerdown", () => { emGesto = true; gestoGravado = false; }, true);
-const fimDoGesto = () => { emGesto = false; if (gestoGravado && historico.at(-1) === fotoAtual) historico.pop(); gestoGravado = false; };
+window.addEventListener("pointerdown", () => { emGesto = true; gestoGravado = false; gestoDosVoos = null; }, true);
+const fimDoGesto = () => { emGesto = false; gestoDosVoos = null; if (gestoGravado && historico.at(-1) === fotoAtual) historico.pop(); gestoGravado = false; };
 window.addEventListener("pointerup", fimDoGesto, true);
 window.addEventListener("pointercancel", fimDoGesto, true);
 function voltarPara(f) {
@@ -725,37 +726,61 @@ function gradeDePisosDosChoques(pisos) {
   }
   return grade;
 }
+function intersecaoDosVoos(A, Bv) {
+  const ca = A.caixa, C = CHOQUE.celula, D2 = (2 * RAIO) ** 2;
+  const deA = new Set(), deB = new Set(), pontos = new Map(), pb = Bv.pts, pa = A.pts;
+  for (let q = 0; q < pb.length; q += 3) {
+    const x = pb[q], y = pb[q + 1], h = pb[q + 2];
+    if (x < ca[0] - C || x > ca[2] + C || y < ca[1] - C || y > ca[3] + C) continue;
+    const cx = Math.floor(x / C), cy = Math.floor(y / C);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      const l = A.grade.get((cx + i) * 65536 + cy + j);
+      if (!l) continue;
+      for (const o of l) {
+        const dx = x - pa[o], dy = y - pa[o + 1], dh = h - pa[o + 2];
+        if (dx * dx + dy * dy + dh * dh >= D2) continue;
+        deA.add((o / 3 / A.P) | 0); deB.add((q / 3 / Bv.P) | 0);
+        const mx = (x + pa[o]) / 2, my = (y + pa[o + 1]) / 2, km = Math.floor(mx / 12) * 65536 + Math.floor(my / 12);
+        if (!pontos.has(km)) pontos.set(km, [mx, my]);
+        i = j = 2; break;   // (um encontro por ponto basta: para de procurar)
+      }
+    }
+  }
+  if (!pontos.size) return null;
+  return { pts: [...pontos.values()], forca: Math.sqrt((deA.size / A.n) * (deB.size / Bv.n)) };
+}
+// Só a última montagem do gesto. Compare os dados já transformados, inclusive
+// quando é outra peça que muda o voo. O chão não faz parte da interseção.
 function choquesDosCanhoes(p) {
+  const gesto = gestoDosVoos;
   const canhoes = (p && p.canhoes) || [];
+  const anteriores = gesto?.voos;
+  if (gesto) gesto.voos = new Map();
   if (canhoes.length < 2) return [];
   const pisos = p.pisos || [];
   // Em pistas pequenas a busca direta evita o custo de montar a grade.
   const indexarPisos = canhoes.length >= 4 && pisos.length >= 48;
   let gradeDosPisos;
-  const voos = canhoes.map(voosDoCanhao), C = CHOQUE.celula, D2 = (2 * RAIO) ** 2, lista = [];
+  const voos = canhoes.map(c => {
+    if (!gesto) return voosDoCanhao(c);
+    const a = c.area, chave = [...c.gatilho, ...c.de, ...c.dir, c.altura, !!a,
+      ...(a ? [a.perto, a.longe, a.lado] : [c.velocidade, c.duracao])];
+    const antes = anteriores?.get(c.bloco);
+    const voo = antes && chave.every((v, i) => Object.is(v, antes.chave[i])) ? antes.voo : voosDoCanhao(c);
+    gesto.voos.set(c.bloco, { chave, voo, pares: new Map() });
+    return voo;
+  });
+  const C = CHOQUE.celula, lista = [];
   for (let a = 0; a < canhoes.length; a++) for (let b = a + 1; b < canhoes.length; b++) {
     const A = voos[a], Bv = voos[b], ca = A.caixa, cb = Bv.caixa;
     if (ca[2] + C < cb[0] || cb[2] + C < ca[0] || ca[3] + C < cb[1] || cb[3] + C < ca[1]) continue;   // (as faixas nem se tocam)
-    const deA = new Set(), deB = new Set(), pontos = new Map(), pb = Bv.pts, pa = A.pts;
-    for (let q = 0; q < pb.length; q += 3) {
-      const x = pb[q], y = pb[q + 1], h = pb[q + 2];
-      if (x < ca[0] - C || x > ca[2] + C || y < ca[1] - C || y > ca[3] + C) continue;
-      const cx = Math.floor(x / C), cy = Math.floor(y / C);
-      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-        const l = A.grade.get((cx + i) * 65536 + cy + j);
-        if (!l) continue;
-        for (const o of l) {
-          const dx = x - pa[o], dy = y - pa[o + 1], dh = h - pa[o + 2];
-          if (dx * dx + dy * dy + dh * dh >= D2) continue;
-          deA.add((o / 3 / A.P) | 0); deB.add((q / 3 / Bv.P) | 0);
-          const mx = (x + pa[o]) / 2, my = (y + pa[o + 1]) / 2, km = Math.floor(mx / 12) * 65536 + Math.floor(my / 12);
-          if (!pontos.has(km)) pontos.set(km, [mx, my]);
-          i = j = 2; break;   // (um encontro por ponto basta: para de procurar)
-        }
-      }
-    }
-    if (!pontos.size) continue;
-    const pts = [...pontos.values()], forca = Math.sqrt((deA.size / A.n) * (deB.size / Bv.n));
+    const antes = anteriores?.get(canhoes[a].bloco);
+    let par = antes?.voo === A ? antes.pares.get(Bv) : undefined;
+    if (par === undefined) par = intersecaoDosVoos(A, Bv);
+    const atual = gesto?.voos.get(canhoes[a].bloco);
+    if (atual?.voo === A) atual.pares.set(Bv, par);
+    if (!par) continue;
+    const { pts, forca } = par;
     // Monta a grade só no primeiro choque desta análise.
     if (indexarPisos && gradeDosPisos === undefined) gradeDosPisos = gradeDePisosDosChoques(pisos);
     const celula = CELULA_PISOS_DOS_CHOQUES;
@@ -846,6 +871,8 @@ function desenharChoquePossivel(ctx, q, z) {
 // os choques vão junto da análise (desenho) e viram avisos na lista da situação
 let choquesDoArrasto = { quando: -Infinity, lista: [] };
 function avisarChoquesNoAr(an, arrastando = false) {
+  if (arrastando && emGesto) gestoDosVoos ??= {};
+  else gestoDosVoos = null;
   if (!an) return;
   // (no ARRASTO, no máximo a cada 120 ms: entre uma conta e outra fica a de antes)
   const agora = performance.now();
