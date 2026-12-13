@@ -491,7 +491,8 @@ function testar() {
     requestAnimationFrame(quadro);
     recado("Voltou do teste.", "ok");
   });
-  if (erro) { $("editor").hidden = false; recado(`Para testar: ${erro}`, "erro"); requestAnimationFrame(quadro); }
+  // Na recusa imediata, o próximo quadro do editor ainda está agendado.
+  if (erro) { $("editor").hidden = false; recado(`Para testar: ${erro}`, "erro"); }
 }
 async function salvar() {
   if (!rascunho) return;
