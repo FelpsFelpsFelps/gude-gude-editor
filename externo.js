@@ -269,6 +269,9 @@ function sairDoTeste() {
   situacaoDoTeste("");
   $("teste-externo").hidden = true;
   clearTimeout(tempoDoAviso3d);
+  // A próxima abertura monta outra pista e outro desenho. O editor já pode
+  // devolver os anteriores ao coletor, inclusive as sombras do 3D.
+  teste.desenho = teste.pista = teste.def = teste.checkpoints = null;
   const voltar = teste.voltar; teste.voltar = null;
   if (voltar) voltar();
 }
