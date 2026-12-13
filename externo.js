@@ -152,6 +152,17 @@ $("nomes-voltar").addEventListener("click", () => { $("nomes-externo").hidden = 
 
 // ---------- TESTE (física de verdade; SIMPLES ou 3D) ----------
 let rapierPronto = null;
+async function carregarRapier(vez) {
+  if (!rapierPronto) {
+    const { default: rapier } = await import("./rapier2d-compat-0.14.0.es.js");
+    // Se saiu antes de init(), esta abertura nem inicia o Rapier.
+    // Se init() já começou, a próxima abertura reaproveita a promessa.
+    if (vez !== teste.vez) return;
+    rapierPronto ??= rapier.init().then(() => { RAPIER = rapier; })
+      .catch((e) => { rapierPronto = null; throw e; });
+  }
+  await rapierPronto;
+}
 const teste = { sim: null, vez: 0, pista: null, desenho: null, def: null, voltar: null, modo: "simples", acumulado: 0, ultimo: 0, cam: { x: 0, y: 0, zoom: 0.2 }, arraste: null };
 const tela = $("teste-tela");
 let ctx = tela.getContext("2d");
@@ -221,26 +232,28 @@ async function recomecar(manterCamera = false) {
   const vez = ++teste.vez;
   try { conferirCanvasDoTeste(); }
   catch (e) { teste.erro = false; mostrarErroDoTeste(e, "preparar a tela"); return; }
+  // Recomeçar durante a carga herda o enquadramento pedido na abertura.
+  if (!manterCamera) teste.enquadrar = true;
   teste.erro = false; teste.lentidao = 0;
   if (teste.pausouSozinho) { teste.pausouSozinho = false; pausarTeste(false); }   // (a pausa da lentidão não fica para o próximo teste)
   if (!RAPIER) $("teste-largar").disabled = true;   // (até a física chegar)
   if (!teste.rodando) { teste.rodando = true; teste.quadro = requestAnimationFrame(quadro); }   // (a pista já aparece enquanto a física carrega)
   if (!RAPIER) {
     situacaoDoTeste("Carregando a física…");
-    rapierPronto = rapierPronto || import("./rapier2d-compat-0.14.0.es.js").then((m) => m.default.init().then(() => { RAPIER = m.default; }))
-      .catch((e) => { rapierPronto = null; throw e; });
-    try { await rapierPronto; }
+    try { await carregarRapier(vez); }
     catch (e) {
-      if (vez === teste.vez) mostrarErroDoTeste(e, "carregar a física");
+      if (vez !== teste.vez) return;
+      teste.enquadrar = false;
+      mostrarErroDoTeste(e, "carregar a física");
       return;
     }
     if (vez !== teste.vez) return;
     teste.erro = false;   // (a tela pode ter se recuperado enquanto a física carregava)
   }
   situacaoDoTeste("");
-  // Até a primeira montagem, mesmo Recomeçar precisa enquadrar o checkpoint.
-  try { montarSimulacaoDoTeste(manterCamera && !!teste.sim); }
+  try { montarSimulacaoDoTeste(!teste.enquadrar); }
   catch (e) { mostrarErroDoTeste(e, "montar a pista"); }
+  teste.enquadrar = false;
 }
 function montarSimulacaoDoTeste(manterCamera) {
   if (teste.sim) { liberar(teste.sim); teste.sim = null; }
