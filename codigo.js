@@ -784,7 +784,7 @@ function ordemDosBlocos9(blocos, con, modo) {
   }
   return lista;
 }
-function escrever9(blocos, con, nome, quem, tema, ordem, cascas) {
+function escrever9(blocos, con, nome, quem, tema, ordem, alvo) {
   const e = new Escritor8(), ultimos = new Map(), tabela = TABELAS[FORMATO_9];
   const [maior, menor] = versaoNoCodigo.split(".").map((x) => Number(x) || 0);
   e.var(maior, "versao"); e.var(menor, "versao");
@@ -792,7 +792,6 @@ function escrever9(blocos, con, nome, quem, tema, ordem, cascas) {
   e.texto6(nome, "nome"); e.texto6(quem, "autor");
   e.var(blocos.length, "quantos");
   const lugar = new Map(ordem.map((a, n) => [a.i, n]));
-  const alvo = ordemDoAlvo9(blocos, ordem, cascas);
   // as Ligações com o fim pelo alvo (atalho 3)
   const pelaPonta = new Map();
   ordem.forEach((a, n) => {
@@ -912,8 +911,9 @@ const modosDaOrdem = (blocos) => (blocos.some((b) => b.tipo === "ligacao") ? [0,
 function tentar9(blocos, con, nome, quem, tema, modo, cascas = cascasDosBlocos(blocos)) {
   try {
     const ordem = ordemDosBlocos9(blocos, con, modo);
-    const codigo = escrever9(blocos, con, nome, quem, tema, ordem, cascas);
-    return mesmaPista(blocos, nome, quem, tema, decodificar(codigo), ordemDoAlvo9(blocos, ordem, cascas).map((i) => ({ i }))) ? codigo : null;
+    const alvo = ordemDoAlvo9(blocos, ordem, cascas);
+    const codigo = escrever9(blocos, con, nome, quem, tema, ordem, alvo);
+    return mesmaPista(blocos, nome, quem, tema, decodificar(codigo), alvo.map((i) => ({ i }))) ? codigo : null;
   } catch (e) { return null; }
 }
 
@@ -935,7 +935,7 @@ function cascasDosBlocos(blocos) {
   pista.paredes.forEach((w, k) => por(pista.blocoDaParede[k])?.push([w[0], w[1]], [w[2], w[3]]));
   pista.postes.forEach(([x, y, r], k) => circ(por(pista.blocoDoPoste[k]), [x, y], r));
   pista.obstaculos.forEach((o, k) => por(pista.blocoDoObstaculo[k])?.push(...o));
-  pista.pisos.forEach((q, k) => por(pista.blocoDoPiso[k])?.push(...q));
+  // Os pisos já entraram pelas zonas (pronta da Tartaruga exclui só as de força).
   for (const t of pista.turbos) por(t.bloco)?.push(...t.poligono);
   for (const u of pista.bumpers) circ(por(u.bloco), u.centro, u.raio);
   for (const c of pista.caixas) circ(por(c.bloco), c.centro, c.lado * 1.5 + 30);   // (a caixa desenhada: lado em relevo e sombra — desenharCaixas)
@@ -956,35 +956,62 @@ function cascasDosBlocos(blocos) {
 }
 // casca convexa (cadeia monótona), crescida em MARGEM_DA_ORDEM / 2 pelo teste
 function casca(pts) {
-  const p = pts.map(([x, y]) => [Number(x) || 0, Number(y) || 0]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  if (p.length < 3) return p;
+  let p = pts.map(([x, y]) => [Number(x) || 0, Number(y) || 0]);
   const cruz = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  // Akl–Toussaint: descarte só o interior estrito do quadrilátero
+  // dos extremos. Na dúvida (borda ou quase colinear), deixe para a cadeia.
+  if (p.length >= 32) {
+    let esq = p[0], dir = esq, baixo = esq, alto = esq;
+    for (const q of p) {
+      if (q[0] < esq[0]) esq = q;
+      if (q[0] > dir[0]) dir = q;
+      if (q[1] < baixo[1]) baixo = q;
+      if (q[1] > alto[1]) alto = q;
+    }
+    const folga = 1e-10 * Math.max(1, dir[0] - esq[0], alto[1] - baixo[1]) ** 2;
+    p = p.filter((q) => !(cruz(esq, baixo, q) > folga && cruz(baixo, dir, q) > folga &&
+                         cruz(dir, alto, q) > folga && cruz(alto, esq, q) > folga));
+  }
+  p.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (p.length < 3) return p;
   const baixo = [], cima = [];
   for (const q of p) { while (baixo.length >= 2 && cruz(baixo.at(-2), baixo.at(-1), q) <= 0) baixo.pop(); baixo.push(q); }
   for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (cima.length >= 2 && cruz(cima.at(-2), cima.at(-1), q) <= 0) cima.pop(); cima.push(q); }
   return baixo.slice(0, -1).concat(cima.slice(0, -1));
 }
-// duas cascas a menos de MARGEM_DA_ORDEM? (eixos separadores)
-function cascasPerto(a, b) {
-  for (const P of [a, b]) for (let i = 0; i < P.length; i++) {
-    const p = P[i], q = P[(i + 1) % P.length];
-    let nx = q[1] - p[1], ny = p[0] - q[0]; const m = Math.hypot(nx, ny);
-    if (!m) continue; nx /= m; ny /= m;
-    let a1 = Infinity, a2 = -Infinity, b1 = Infinity, b2 = -Infinity;
-    for (const [x, y] of a) { const v = x * nx + y * ny; if (v < a1) a1 = v; if (v > a2) a2 = v; }
-    for (const [x, y] of b) { const v = x * nx + y * ny; if (v < b1) b1 = v; if (v > b2) b2 = v; }
-    if (a1 > b2 + MARGEM_DA_ORDEM || b1 > a2 + MARGEM_DA_ORDEM) return false;
+// Para cada normal, a projeção da própria casca vale para todos os pares.
+// Prepare o eixo só quando chegar a vez dele no teste de separação.
+function separa(p, outra, eixos) {
+  for (let i = 0; i < p.length; i++) {
+    let eixo = eixos[i];
+    if (!eixo) {
+      const a = p[i], b = p[(i + 1) % p.length];
+      let nx = b[1] - a[1], ny = a[0] - b[0]; const m = Math.hypot(nx, ny);
+      if (!m) continue;
+      nx /= m; ny /= m;
+      let min = Infinity, max = -Infinity;
+      for (const q of p) { const v = q[0] * nx + q[1] * ny; if (v < min) min = v; if (v > max) max = v; }
+      eixo = eixos[i] = { nx, ny, min, max };
+    }
+    let min = Infinity, max = -Infinity;
+    for (const q of outra) {
+      const v = q[0] * eixo.nx + q[1] * eixo.ny;
+      if (v < min) min = v;
+      if (v > max) max = v;
+      if (min <= eixo.max + MARGEM_DA_ORDEM && eixo.min <= max + MARGEM_DA_ORDEM) break;
+    }
+    if (eixo.min > max + MARGEM_DA_ORDEM || min > eixo.max + MARGEM_DA_ORDEM) return true;
   }
-  return true;
+  return false;
 }
 // os pares [i, j] (i antes de j na lista do editor) que se encostam no desenho
 function paresQueSeEncostam(cascas) {
-  const n = cascas.length, pares = [];
+  const n = cascas.length, pares = [], eixos = cascas.map(() => []);
   const caixa = cascas.map((c) => { let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity; for (const [x, y] of c) { x1 = Math.min(x1, x); y1 = Math.min(y1, y); x2 = Math.max(x2, x); y2 = Math.max(y2, y); } return [x1, y1, x2, y2]; });
   for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
     const A = caixa[i], B = caixa[j], M = MARGEM_DA_ORDEM;
     if (A[0] > B[2] + M || B[0] > A[2] + M || A[1] > B[3] + M || B[1] > A[3] + M) continue;
-    if (cascasPerto(cascas[i], cascas[j])) pares.push([i, j]);
+    if (!separa(cascas[i], cascas[j], eixos[i]) && !separa(cascas[j], cascas[i], eixos[j])) pares.push([i, j]);
   }
   return pares;
 }
