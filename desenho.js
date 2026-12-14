@@ -2970,6 +2970,9 @@ function desenharMiniatura(g, p, paleta, z) {
 // reduzido com boa qualidade; tira os degraus das bordas sem borrar. Telas que já
 // têm 2× de densidade não precisam)
 let TELA_DO_CANHAO = null;
+// (14/12: a placa de vídeo caiu e o navegador devolveu as telas VAZIAS: os
+// desenhos guardados aqui são refeitos na próxima vez que forem usados)
+export function esquecerDesenhosProntos() { PADROES_DAS_LISTRAS.clear(); TELA_DO_CANHAO = camadaDaRampa = camadaDoChao = camadaDasPontas = null; }
 let canhoesNaTela = 0;   // (quantos canhões estão perto da tela neste quadro; ver superAmostrar)
 // (01/12: o usuário não viu diferença nenhuma — o 2× desligou SEMPRE; para religar
 // com poucos canhões, ponha aqui a partir de quantos canhões ele desliga, ex.: 2)

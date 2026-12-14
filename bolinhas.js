@@ -12,14 +12,16 @@
 export const CORES = { 1: "#60a5fa", 2: "#34d399", 3: "#fbbf24", 4: "#c084fc", 5: "#fe3867" };
 export const FUNDO_DA_SKIN = "#11111b";
 
+// (14/12: se a placa de vídeo cai, o navegador devolve estes desenhos VAZIOS
+// ("contextrestored"): cada um se pinta de novo, senão as bolinhas sumiam)
+const pintarSempre = (c, pintar) => { pintar(); c.addEventListener("contextrestored", pintar); };
 const TAMANHO_DO_ADESIVO = 64;
 export const adesivosDeCor = {};
 for (const [skin, cor] of Object.entries(CORES)) {
   const c = document.createElement("canvas");
   c.width = c.height = TAMANHO_DO_ADESIVO;
   const g = c.getContext("2d"), r = TAMANHO_DO_ADESIVO / 2;
-  g.fillStyle = cor;
-  g.beginPath(); g.arc(r, r, r - 1, 0, Math.PI * 2); g.fill();
+  pintarSempre(c, () => { g.fillStyle = cor; g.beginPath(); g.arc(r, r, r - 1, 0, Math.PI * 2); g.fill(); });
   adesivosDeCor[skin] = c;
 }
 
@@ -30,6 +32,8 @@ export const luzDaBolinha = (() => {
   c.width = c.height = TAMANHO_DA_LUZ;
   const g = c.getContext("2d");
   const r = TAMANHO_DA_LUZ / 2, R = r - 1;
+  pintarSempre(c, () => {
+  g.clearRect(0, 0, c.width, c.height);
   g.save();
   g.beginPath(); g.arc(r, r, R, 0, Math.PI * 2); g.clip();
   const sombra = g.createRadialGradient(r * 0.78, r * 0.68, 0, r * 0.9, r * 0.82, R * 1.22);
@@ -57,6 +61,7 @@ export const luzDaBolinha = (() => {
   g.restore();
   g.strokeStyle = "rgba(0,0,0,0.45)"; g.lineWidth = 4;
   g.beginPath(); g.arc(r, r, R - 1.5, 0, Math.PI * 2); g.stroke();
+  });
   return c;
 })();
 
@@ -77,6 +82,7 @@ export function pintarBrilhoDeSub(cor) {
   g.fillStyle = halo; g.fillRect(0, 0, 128, 128);
 }
 pintarBrilhoDeSub("#fe3867");
+brilhoDeSub.addEventListener("contextrestored", () => { const cor = corDoBrilhoDeSub; corDoBrilhoDeSub = null; pintarBrilhoDeSub(cor); });
 
 // As imagens das skins: a lista vem do programa (GET /corrida/estado, campo
 // "skins": skin → "arquivo?v=versão"; só leitura, não muda nada na corrida)

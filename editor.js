@@ -491,7 +491,8 @@ function testar() {
     requestAnimationFrame(quadro);
     recado("Voltou do teste.", "ok");
   });
-  if (erro) { $("editor").hidden = false; recado(`Para testar: ${erro}`, "erro"); requestAnimationFrame(quadro); }
+  // (recusou na hora: o próximo quadro do editor já estava marcado — pedir outro deixava dois ciclos)
+  if (erro) { $("editor").hidden = false; recado(`Para testar: ${erro}`, "erro"); }
 }
 async function salvar() {
   if (!rascunho) return;
@@ -586,6 +587,7 @@ document.addEventListener("pointerdown", (e) => { if (!$("ed-temas").hidden && !
 // com o último; se mudou, o anterior vai para o histórico. Um gesto inteiro
 // do mouse (arrastar uma barra) vira UM passo. O nome fica de fora.
 const MAXIMO_DO_HISTORICO = 150;
+let gestoDosVoos = null;
 let historico = [], refeitos = [], fotoAtual = null, emGesto = false, gestoGravado = false;
 const fotoDoDesenho = () => JSON.stringify({ tema: rascunho.tema, blocos: rascunho.blocos });
 function anotarMudanca() {
@@ -601,8 +603,8 @@ function anotarMudanca() {
   }
   fotoAtual = f;
 }
-window.addEventListener("pointerdown", () => { emGesto = true; gestoGravado = false; }, true);
-const fimDoGesto = () => { emGesto = false; if (gestoGravado && historico.at(-1) === fotoAtual) historico.pop(); gestoGravado = false; };
+window.addEventListener("pointerdown", () => { emGesto = true; gestoGravado = false; gestoDosVoos = null; }, true);
+const fimDoGesto = () => { emGesto = false; gestoDosVoos = null; if (gestoGravado && historico.at(-1) === fotoAtual) historico.pop(); gestoGravado = false; };
 window.addEventListener("pointerup", fimDoGesto, true);
 window.addEventListener("pointercancel", fimDoGesto, true);
 function voltarPara(f) {
@@ -694,34 +696,99 @@ function voosDoCanhao(c) {
   for (let q = 0; q < pts.length; q += 3) { const kk = Math.floor(pts[q] / C) * 65536 + Math.floor(pts[q + 1] / C); const l = grade.get(kk); if (l) l.push(q); else grade.set(kk, [q]); }
   return { pts, P, n, caixa: [x1, y1, x2, y2], grade };
 }
+// Cada piso entra nas células da sua caixa. O teste de chão ainda usa o polígono.
+const CELULA_PISOS_DOS_CHOQUES = 256;
+function gradeDePisosDosChoques(pisos) {
+  const caixas = [], C = CELULA_PISOS_DOS_CHOQUES;
+  for (const piso of pisos) {
+    if (!piso.length) continue;
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    for (const [x, y] of piso) {
+      x1 = Math.min(x1, x); y1 = Math.min(y1, y);
+      x2 = Math.max(x2, x); y2 = Math.max(y2, y);
+    }
+    // A folga em x cobre arredondamentos no cruzamento da borda do polígono.
+    x1 = Math.floor((x1 - 1) / C); x2 = Math.floor((x2 + 1) / C);
+    y1 = Math.floor(y1 / C); y2 = Math.floor(y2 / C);
+    // Caixas enormes ou coordenadas fora da faixa da grade usam a busca original.
+    if (!(Math.max(-x1, -y1, x2, y2) <= 2 ** 30) || (x2 - x1 + 1) * (y2 - y1 + 1) > 256) return null;
+    caixas.push([piso, x1, y1, x2, y2]);
+  }
+  const grade = new Map();
+  for (const [piso, x1, y1, x2, y2] of caixas) {
+    for (let x = x1; x <= x2; x++) {
+      let coluna = grade.get(x);
+      if (!coluna) grade.set(x, coluna = new Map());
+      for (let y = y1; y <= y2; y++) {
+        const l = coluna.get(y);
+        if (l) l.push(piso); else coluna.set(y, [piso]);
+      }
+    }
+  }
+  return grade;
+}
+function intersecaoDosVoos(A, Bv) {
+  const ca = A.caixa, C = CHOQUE.celula, D2 = (2 * RAIO) ** 2;
+  const deA = new Set(), deB = new Set(), pontos = new Map(), pb = Bv.pts, pa = A.pts;
+  for (let q = 0; q < pb.length; q += 3) {
+    const x = pb[q], y = pb[q + 1], h = pb[q + 2];
+    if (x < ca[0] - C || x > ca[2] + C || y < ca[1] - C || y > ca[3] + C) continue;
+    const cx = Math.floor(x / C), cy = Math.floor(y / C);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      const l = A.grade.get((cx + i) * 65536 + cy + j);
+      if (!l) continue;
+      for (const o of l) {
+        const dx = x - pa[o], dy = y - pa[o + 1], dh = h - pa[o + 2];
+        if (dx * dx + dy * dy + dh * dh >= D2) continue;
+        deA.add((o / 3 / A.P) | 0); deB.add((q / 3 / Bv.P) | 0);
+        const mx = (x + pa[o]) / 2, my = (y + pa[o + 1]) / 2, km = Math.floor(mx / 12) * 65536 + Math.floor(my / 12);
+        if (!pontos.has(km)) pontos.set(km, [mx, my]);
+        i = j = 2; break;   // (um encontro por ponto basta: para de procurar)
+      }
+    }
+  }
+  if (!pontos.size) return null;
+  return { pts: [...pontos.values()], forca: Math.sqrt((deA.size / A.n) * (deB.size / Bv.n)) };
+}
+// Só a última montagem do gesto. Compare os dados já transformados, inclusive
+// quando é outra peça que muda o voo. O chão não faz parte da interseção.
 function choquesDosCanhoes(p) {
+  const gesto = gestoDosVoos;
   const canhoes = (p && p.canhoes) || [];
+  const anteriores = gesto?.voos;
+  if (gesto) gesto.voos = new Map();
   if (canhoes.length < 2) return [];
-  const voos = canhoes.map(voosDoCanhao), C = CHOQUE.celula, D2 = (2 * RAIO) ** 2, lista = [];
+  const pisos = p.pisos || [];
+  // Em pistas pequenas a busca direta evita o custo de montar a grade.
+  const indexarPisos = canhoes.length >= 4 && pisos.length >= 48;
+  let gradeDosPisos;
+  const voos = canhoes.map(c => {
+    if (!gesto) return voosDoCanhao(c);
+    const a = c.area, chave = [...c.gatilho, ...c.de, ...c.dir, c.altura, !!a,
+      ...(a ? [a.perto, a.longe, a.lado] : [c.velocidade, c.duracao])];
+    const antes = anteriores?.get(c.bloco);
+    const voo = antes && chave.every((v, i) => Object.is(v, antes.chave[i])) ? antes.voo : voosDoCanhao(c);
+    gesto.voos.set(c.bloco, { chave, voo, pares: new Map() });
+    return voo;
+  });
+  const C = CHOQUE.celula, lista = [];
   for (let a = 0; a < canhoes.length; a++) for (let b = a + 1; b < canhoes.length; b++) {
     const A = voos[a], Bv = voos[b], ca = A.caixa, cb = Bv.caixa;
     if (ca[2] + C < cb[0] || cb[2] + C < ca[0] || ca[3] + C < cb[1] || cb[3] + C < ca[1]) continue;   // (as faixas nem se tocam)
-    const deA = new Set(), deB = new Set(), pontos = new Map(), pb = Bv.pts, pa = A.pts;
-    for (let q = 0; q < pb.length; q += 3) {
-      const x = pb[q], y = pb[q + 1], h = pb[q + 2];
-      if (x < ca[0] - C || x > ca[2] + C || y < ca[1] - C || y > ca[3] + C) continue;
-      const cx = Math.floor(x / C), cy = Math.floor(y / C);
-      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-        const l = A.grade.get((cx + i) * 65536 + cy + j);
-        if (!l) continue;
-        for (const o of l) {
-          const dx = x - pa[o], dy = y - pa[o + 1], dh = h - pa[o + 2];
-          if (dx * dx + dy * dy + dh * dh >= D2) continue;
-          deA.add((o / 3 / A.P) | 0); deB.add((q / 3 / Bv.P) | 0);
-          const mx = (x + pa[o]) / 2, my = (y + pa[o + 1]) / 2, km = Math.floor(mx / 12) * 65536 + Math.floor(my / 12);
-          if (!pontos.has(km)) pontos.set(km, [mx, my]);
-          i = j = 2; break;   // (um encontro por ponto basta: para de procurar)
-        }
-      }
-    }
-    if (!pontos.size) continue;
-    const pts = [...pontos.values()], forca = Math.sqrt((deA.size / A.n) * (deB.size / Bv.n));
-    const comChao = pts.filter(([x, y]) => (p.pisos || []).some((q) => dentroDoPoligono(x, y, q))).length / pts.length;
+    const antes = anteriores?.get(canhoes[a].bloco);
+    let par = antes?.voo === A ? antes.pares.get(Bv) : undefined;
+    if (par === undefined) par = intersecaoDosVoos(A, Bv);
+    const atual = gesto?.voos.get(canhoes[a].bloco);
+    if (atual?.voo === A) atual.pares.set(Bv, par);
+    if (!par) continue;
+    const { pts, forca } = par;
+    // Monta a grade só no primeiro choque desta análise.
+    if (indexarPisos && gradeDosPisos === undefined) gradeDosPisos = gradeDePisosDosChoques(pisos);
+    const celula = CELULA_PISOS_DOS_CHOQUES;
+    const comChao = pts.filter(([x, y]) => {
+      const candidatos = gradeDosPisos ? gradeDosPisos.get(Math.floor(x / celula))?.get(Math.floor(y / celula)) : pisos;
+      return candidatos?.some((q) => dentroDoPoligono(x, y, q));
+    }).length / pts.length;
     const cx = pts.reduce((s, q) => s + q[0], 0) / pts.length, cy = pts.reduce((s, q) => s + q[1], 0) / pts.length;
     lista.push({ a: canhoes[a], b: canhoes[b], pontos: pts, centro: [cx, cy], contorno: contornoDeGosma(pts, cx, cy, canhoes[a].bloco * 7 + canhoes[b].bloco),
                  chance: forca >= 0.35 ? "alta" : forca >= 0.15 ? "média" : "baixa",
@@ -805,6 +872,8 @@ function desenharChoquePossivel(ctx, q, z) {
 // os choques vão junto da análise (desenho) e viram avisos na lista da situação
 let choquesDoArrasto = { quando: -Infinity, lista: [] };
 function avisarChoquesNoAr(an, arrastando = false) {
+  if (arrastando && emGesto) gestoDosVoos ??= {};
+  else gestoDosVoos = null;
   if (!an) return;
   // (no ARRASTO, no máximo a cada 120 ms: entre uma conta e outra fica a de antes)
   const agora = performance.now();
@@ -1408,16 +1477,35 @@ $("ed-ima").addEventListener("change", mostrarAvisoDoIma);
 mostrarAvisoDoIma();
 
 // ---------- Escolher, arrastar, alças ----------
+// A análise já traz o tipo de cada peça. A grade das paredes só faz
+// falta no primeiro ponto que não acertou nenhum dos polígonos.
+const indicesDoMouse = new WeakMap(), CELULA_DO_MOUSE = 256;
+function gradeDoMouse(paredes) {
+  const grade = new Map();
+  paredes.forEach(([x1, y1, x2, y2], i) => {
+    for (let x = Math.floor(Math.min(x1, x2) / CELULA_DO_MOUSE); x <= Math.floor(Math.max(x1, x2) / CELULA_DO_MOUSE); x++)
+      for (let y = Math.floor(Math.min(y1, y2) / CELULA_DO_MOUSE); y <= Math.floor(Math.max(y1, y2) / CELULA_DO_MOUSE); y++) {
+        const chave = x * 65536 + y;
+        if (!grade.has(chave)) grade.set(chave, []);
+        grade.get(chave).push(i);
+      }
+  });
+  return grade;
+}
 // O bloco embaixo do ponto (o de cima, se dois se cruzam)
 function blocoEm(wx, wy) {
   if (!analise || !analise.pista) return null;
-  const blocos = analise.pista.blocos;
+  const p = analise.pista, blocos = p.blocos;
+  let indice = indicesDoMouse.get(p);
+  if (!indice) {
+    indice = { pequenos: blocos.filter((b) => ehBotao(b) || ehPorta(b)), grade: null };
+    indicesDoMouse.set(p, indice);
+  }
   // (BOTÃO e PORTA são pequenos: a área de pegar é MAIOR que eles — 16 px na tela
   // além da borda — e eles ganham de quem está embaixo; 07/12, pedido do usuário)
   { const folgaP = 16 / cam.zoom; let melhor = null, dm = folgaP;
-    for (let k = blocos.length - 1; k >= 0; k--) {
-      const b = blocos[k], t = blocoPorId(b.id);
-      if (!t || (t.tipo !== "botao" && t.tipo !== "porta")) continue;
+    for (let k = indice.pequenos.length - 1; k >= 0; k--) {
+      const b = indice.pequenos[k];
       if (wx < b.caixa.x1 - folgaP || wx > b.caixa.x2 + folgaP || wy < b.caixa.y1 - folgaP || wy > b.caixa.y2 + folgaP) continue;
       for (const f of b.formas) {
         if (dentroDoPoligono(wx, wy, f)) return b.id;
@@ -1437,13 +1525,23 @@ function blocoEm(wx, wy) {
   // de várias": só o CHÃO contava; a PAREDE — desenhada grossa —, o VÃO do canhão
   // e os buracos eram "vazio". Agora também a parede mais perto, a até 12 px na
   // tela + a meia grossura dela, e o vão do canhão entre a boca e o pouso.)
-  const p = analise.pista, folga = 12 / cam.zoom + 9;
-  let melhor = null, dm = folga;
-  (p.paredes || []).forEach(([x1, y1, x2, y2], i) => {
-    const dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((wx - x1) * dx + (wy - y1) * dy) / l2));
-    const d = Math.hypot(wx - x1 - t * dx, wy - y1 - t * dy);
-    if (d < dm && p.blocoDaParede[i] !== undefined) { dm = d; melhor = p.blocoDaParede[i]; }
-  });
+  const folga = 12 / cam.zoom + 9, margem = folga + 1;  // sobra na busca, limite exato na distância
+  if (!indice.grade) indice.grade = gradeDoMouse(p.paredes || []);
+  let melhor = null, dm = folga, primeiro = -1;
+  for (let x = Math.floor((wx - margem) / CELULA_DO_MOUSE); x <= Math.floor((wx + margem) / CELULA_DO_MOUSE); x++)
+    for (let y = Math.floor((wy - margem) / CELULA_DO_MOUSE); y <= Math.floor((wy + margem) / CELULA_DO_MOUSE); y++) {
+      const lista = indice.grade.get(x * 65536 + y);
+      if (!lista) continue;
+      for (const i of lista) {
+        const [x1, y1, x2, y2] = p.paredes[i];
+        const dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((wx - x1) * dx + (wy - y1) * dy) / l2));
+        const d = Math.hypot(wx - x1 - t * dx, wy - y1 - t * dy);
+        // Empate: a primeira parede na pista, mesmo se visitada por último.
+        if ((d < dm || (d === dm && i < primeiro)) && p.blocoDaParede[i] !== undefined) {
+          dm = d; primeiro = i; melhor = p.blocoDaParede[i];
+        }
+      }
+    }
   if (melhor !== null) return melhor;
   for (const c of p.canhoes || []) {
     if (c.bloco === undefined || !c.area) continue;
@@ -3076,7 +3174,14 @@ export function fazerCamadas() {
     return feita;
   };
 }
-const camadasDoEditor = fazerCamadas();
+let camadasDoEditor = fazerCamadas();
+// A PLACA DE VÍDEO CAIU (14/12): o navegador devolve as telas vazias — as
+// imagens prontas da pista e as miniaturas são refeitas (antes a pista sumia até
+// mexer no zoom). Outra vez 1 s depois: cada tela volta na sua hora.
+tela.addEventListener("contextrestored", () => {
+  const refazer = () => { camadasDoEditor = fazerCamadas(); ultimoDesenho = { chave: "", quando: 0, analise: null }; if (aberto && rascunho && !$("ed-construcao").hidden && !$("editor").hidden) redesenharPrevias(); };
+  refazer(); setTimeout(refazer, 1000);
+});
 const camadasDaPista = (p, paleta, agora) => camadasDoEditor(p, paleta, rascunho.tema, cam.zoom, dpr, agora);
 function quadro(agora = performance.now()) {
   if (!aberto || !rascunho || $("ed-construcao").hidden || $("editor").hidden) return;
