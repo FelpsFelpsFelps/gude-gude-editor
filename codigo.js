@@ -305,19 +305,21 @@ export function codificar(pista, autor, opcoes = {}) {
 // A ORDEM dos blocos no código: sempre que der, um bloco encaixado em algum que
 // já foi. curto (formato 5): quando nenhum encaixa, vai o mais PERTO da última
 // peça solta (as soltas guardam só a distância até a anterior)
+function primeiroEncaixe(minhas, delas, i, o, modo) {
+  for (let meu = 0; meu < minhas.length; meu++) {
+    for (let dele = 0; dele < delas.length; dele++) {
+      if (conectados(minhas[meu], delas[dele])) return { i, o, modo, meu, dele };
+    }
+  }
+  return null;
+}
+
 function ordemDosBlocos(blocos, con, curto) {
-  const lista = [], posto = new Set();
+  const lista = [], posto = new Set(), encaixes = [];
   let ultimo = [0, 0];
   while (lista.length < blocos.length) {
-    let achou = null;
-    for (let i = 0; i < blocos.length && !achou; i++) {
-      if (posto.has(i)) continue;
-      for (let o = 0; o < lista.length && !achou; o++) {
-        const j = lista[o].i;
-        con[i].entradas.forEach((k, meu) => con[j].saidas.forEach((s, dele) => { if (!achou && conectados(k, s)) achou = { i, o, modo: "entrada", meu, dele }; }));
-        con[i].saidas.forEach((k, meu) => con[j].entradas.forEach((s, dele) => { if (!achou && conectados(k, s)) achou = { i, o, modo: "saida", meu, dele }; }));
-      }
-    }
+    const i = blocos.findIndex((_, k) => !posto.has(k) && encaixes[k]);
+    let achou = i < 0 ? null : encaixes[i];
     if (!achou && curto && lista.length) {
       let m = Infinity, q = -1;
       blocos.forEach((b, k) => { if (posto.has(k)) return; const d = Math.hypot(b.x - ultimo[0], b.y - ultimo[1]); if (d < m) { m = d; q = k; } });
@@ -326,6 +328,16 @@ function ordemDosBlocos(blocos, con, curto) {
     if (!achou) achou = { i: blocos.findIndex((_, k) => !posto.has(k)), solto: true };
     if (achou.solto && Number.isInteger(blocos[achou.i].x) && Number.isInteger(blocos[achou.i].y)) ultimo = [blocos[achou.i].x, blocos[achou.i].y];
     lista.push(achou); posto.add(achou.i);
+    // (03/12) Guarda o primeiro encaixe de cada peça. Antes, cada volta
+    // refazia as comparações com todas as peças que já estavam no código
+    // (200 peças soltas: de 267 para 25 ms).
+    const o = lista.length - 1, vizinho = con[achou.i];
+    for (let k = 0; k < blocos.length; k++) {
+      if (posto.has(k) || encaixes[k]) continue;
+      const atual = con[k];
+      encaixes[k] = primeiroEncaixe(atual.entradas, vizinho.saidas, k, o, "entrada") ??
+        primeiroEncaixe(atual.saidas, vizinho.entradas, k, o, "saida");
+    }
   }
   return lista;
 }

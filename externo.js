@@ -1,6 +1,6 @@
 // externo/externo.js — o EDITOR EXTERNO do GUDE GUDE (etapa 2, 30/11,
 // pedido do usuário). É o site público, no GitHub Pages, onde o pessoal da
-// live monta pistas e gera um CÓDIGO para mandar no formulário da live.
+// live monta pistas e gera um CÓDIGO para mandar no canal das pistas, no Discord.
 //
 // Regras (decisões do usuário):
 // - NADA fica salvo aqui (nem no navegador): para rever uma pista depois, só
@@ -35,6 +35,18 @@ const icone = (nome) => { const i = document.createElement("i"); i.className = `
 const css = ([r, g, b], a = 1) => `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, ${a})`;
 document.documentElement.style.setProperty("--k", "1");
 
+// LINKS PARA FORA (14/12, pedido do usuário), sempre em nova aba, para não
+// perder a pista: "Pistas" (começo) e "Envie a pista" (janela do código, em
+// modelo.html) = o canal das pistas no Discord; "Feedback" = o formulário.
+// Endereço novo aqui = pôr também em ENDERECOS_OK de externo/conferir.py.
+const LINK_DO_FEEDBACK = "https://forms.gle/x5JL2Qr3L1VgNf8E6";
+function linkDeFora(endereco, classe, dica, ...partes) {
+  const a = el("a", `link-botao ${classe}`.trim());
+  Object.assign(a, { href: endereco, target: "_blank", rel: "noopener noreferrer", title: dica });
+  a.append(...partes);
+  return a;
+}
+
 // ---------- A tela inicial (no lugar de "Minhas pistas") ----------
 function mostrarInicio(caixa, { nova, abrir }) {
   caixa.replaceChildren();
@@ -47,7 +59,8 @@ function mostrarInicio(caixa, { nova, abrir }) {
   const botoes = el("div", "ext-botoes");
   const novaB = el("button", "principal"); novaB.append(icone("plus"), document.createTextNode(" Nova pista"));
   novaB.addEventListener("click", nova);
-  botoes.append(novaB);
+  const enviar = $("codigo-enviar");   // (o mesmo endereço e o mesmo ícone do "Envie a pista")
+  botoes.append(novaB, linkDeFora(enviar.href, "", enviar.title, enviar.querySelector(".icone-discord").cloneNode(true), " Pistas ", icone("external-link")));
   const abrirCaixa = el("div", "ext-abrir");
   abrirCaixa.append(el("p", "ext-rotulo", "Abra um Código:"));
   const campo = el("textarea", "ext-campo");
@@ -65,7 +78,7 @@ function mostrarInicio(caixa, { nova, abrir }) {
     }
   });
   abrirCaixa.append(campo, abrirB, erro);
-  inicio.append(aviso, botoes, abrirCaixa, el("p", "ext-versao", `GUDE GUDE v${VERSAO_DO_JOGO} • FELPS`));
+  inicio.append(aviso, botoes, abrirCaixa, linkDeFora(LINK_DO_FEEDBACK, "ext-feedback", "Abre o formulário de feedback", "Feedback ", icone("external-link")), el("p", "ext-versao", `GUDE GUDE v${VERSAO_DO_JOGO} • FELPS`));
   caixa.append(inicio);
 }
 

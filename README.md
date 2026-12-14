@@ -1,6 +1,6 @@
 # GUDE GUDE · Editor de pistas
 
-Monte uma pista, clique em **Gerar código** e mande o código no formulário da live.
+Monte uma pista, clique em **Gerar código** e mande o código no canal das pistas, no Discord.
 
 Nada fica salvo neste site: guarde o código no seu computador para mexer depois.
 
