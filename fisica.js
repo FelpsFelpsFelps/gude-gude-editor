@@ -961,7 +961,8 @@ export function passo(sim) {
       if (rapida !== (b.ccd !== false)) { b.corpo.enableCcd(rapida); b.ccd = rapida; }
     }
     // BATTLE ROYALE (arena.js): quem empurra é a direção do alvo, não a da pista
-    if (sim.batalha) { sim.batalha.empurrar(b, v0 || velocidadeEm(b.corpo, leitura)); continue; }
+    // (o callback recebe um vetor dele: a leitura do passo é reaproveitada pela próxima bolinha)
+    if (sim.batalha) { sim.batalha.empurrar(b, b.corpo.linvel()); continue; }
     // TURBO: dentro dele, um empurrão a mais (forca, m/s²) na direção dele —
     // que é a do trecho em que ele está (regra de direção). Igual ao turbo da
     // corrida original: força constante enquanto a bolinha está dentro.
