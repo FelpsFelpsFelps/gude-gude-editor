@@ -751,26 +751,17 @@ const lembrarDistancia = (lista, d) => { const i = lista.findIndex((q) => q[0] =
 const lembrarGiro = (lista, g) => { const i = lista.indexOf(g); if (i >= 0) lista.splice(i, 1); lista.unshift(g); if (lista.length > GIROS_LEMBRADOS) lista.pop(); };
 function ordemDosBlocos9(blocos, con, modo) {
   if (modo === 0) return ordemDosBlocos(blocos, con, true);   // (a MESMA ordem do 8: guardar a ordem custa ~0)
-  const lista = [], posto = new Set();
+  const lista = [], posto = new Set(), encaixes = [], pontas = [];
   let ultimo = [0, 0];
   const evita = (i, j, m) => (modo >= 1 && m === "entrada" && blocos[j].tipo === "ligacao" && (modo === 2 || blocos[i].tipo !== "ligacao")) ||
     (modo === 2 && m === "saida" && blocos[i].tipo === "ligacao") || (modo === 3 && m === "saida");
   while (lista.length < blocos.length) {
-    let achou = null;
-    for (let i = 0; i < blocos.length && !achou; i++) {
-      if (posto.has(i)) continue;
-      for (let o = 0; o < lista.length && !achou; o++) {
-        const j = lista[o].i;
-        con[i].entradas.forEach((k, meu) => con[j].saidas.forEach((s, dele) => { if (!achou && !evita(i, j, "entrada") && conectados(k, s)) achou = { i, o, modo: "entrada", meu, dele }; }));
-        con[i].saidas.forEach((k, meu) => con[j].entradas.forEach((s, dele) => { if (!achou && !evita(i, j, "saida") && conectados(k, s)) achou = { i, o, modo: "saida", meu, dele }; }));
-      }
-    }
-    // (travou: nos modos 1–3, primeiro a peça em que uma Ligação já posta termina)
-    if (!achou && lista.length && modo >= 1) {
-      for (let i = 0; i < blocos.length && !achou; i++) {
-        if (posto.has(i) || blocos[i].tipo === "ligacao") continue;
-        if (lista.some((a) => blocos[a.i].tipo === "ligacao" && con[i].entradas.some((k) => conectados(k, con[a.i].saidas[0])))) achou = { i, solto: true };
-      }
+    const primeiro = blocos.findIndex((_, i) => !posto.has(i) && encaixes[i]);
+    let achou = primeiro < 0 ? null : encaixes[primeiro];
+    // Travou: primeiro a peça em que uma Ligação já posta termina.
+    if (!achou) {
+      const i = blocos.findIndex((_, k) => !posto.has(k) && pontas[k]);
+      if (i >= 0) achou = { i, solto: true };
     }
     if (!achou && lista.length) {
       let m = Infinity, q = -1;
@@ -779,18 +770,28 @@ function ordemDosBlocos9(blocos, con, modo) {
     }
     if (!achou) achou = { i: blocos.findIndex((_, k) => !posto.has(k)), solto: true };
     if (achou.solto) ultimo = [blocos[achou.i].x, blocos[achou.i].y];
-    lista.push(achou); posto.add(achou.i);
+    const j = achou.i, o = lista.length;
+    lista.push(achou); posto.add(j);
+    // Só a peça nova pode dar o primeiro encaixe a quem ainda não tem.
+    // A ponta da Ligação vale como solta mesmo quando evita recusa a entrada.
+    for (let i = 0; i < blocos.length; i++) {
+      if (posto.has(i) || encaixes[i]) continue;
+      if (!evita(i, j, "entrada")) encaixes[i] = primeiroEncaixe(con[i].entradas, con[j].saidas, i, o, "entrada");
+      if (!encaixes[i] && !evita(i, j, "saida")) encaixes[i] = primeiroEncaixe(con[i].saidas, con[j].entradas, i, o, "saida");
+      if (blocos[j].tipo === "ligacao" && blocos[i].tipo !== "ligacao" &&
+          con[i].entradas.some(k => conectados(k, con[j].saidas[0]))) pontas[i] = true;
+    }
   }
   return lista;
 }
-function escrever9(blocos, con, nome, quem, tema, modo, cascas) {
+function escrever9(blocos, con, nome, quem, tema, ordem, cascas) {
   const e = new Escritor8(), ultimos = new Map(), tabela = TABELAS[FORMATO_9];
   const [maior, menor] = versaoNoCodigo.split(".").map((x) => Number(x) || 0);
   e.var(maior, "versao"); e.var(menor, "versao");
   e.num(Math.max(0, TEMAS_1.indexOf(tema)), 4, "tema");
   e.texto6(nome, "nome"); e.texto6(quem, "autor");
   e.var(blocos.length, "quantos");
-  const ordem = ordemDosBlocos9(blocos, con, modo), lugar = new Map(ordem.map((a, n) => [a.i, n]));
+  const lugar = new Map(ordem.map((a, n) => [a.i, n]));
   const alvo = ordemDoAlvo9(blocos, ordem, cascas);
   // as Ligações com o fim pelo alvo (atalho 3)
   const pelaPonta = new Map();
@@ -910,8 +911,8 @@ function escrever9(blocos, con, nome, quem, tema, modo, cascas) {
 const modosDaOrdem = (blocos) => (blocos.some((b) => b.tipo === "ligacao") ? [0, 1, 2, 3] : [0]);
 function tentar9(blocos, con, nome, quem, tema, modo, cascas = cascasDosBlocos(blocos)) {
   try {
-    const codigo = escrever9(blocos, con, nome, quem, tema, modo, cascas);
     const ordem = ordemDosBlocos9(blocos, con, modo);
+    const codigo = escrever9(blocos, con, nome, quem, tema, ordem, cascas);
     return mesmaPista(blocos, nome, quem, tema, decodificar(codigo), ordemDoAlvo9(blocos, ordem, cascas).map((i) => ({ i }))) ? codigo : null;
   } catch (e) { return null; }
 }
