@@ -281,17 +281,39 @@ window.addEventListener("resize", () => { if (!$("teste-externo").hidden) { ajus
 // (o ZOOM tem um limite para longe: metade do que mostra a pista toda — antes dava
 // para afastar sem fim e a pista sumia; pedido do usuário, 30/11)
 function zoomDaPistaToda() {
-  const pts = teste.pista.pisos.flat(), topo = $("teste-barra").getBoundingClientRect().bottom + 10, w = innerWidth, h = innerHeight - topo;
-  const x1 = Math.min(...pts.map((p) => p[0])), y1 = Math.min(...pts.map((p) => p[1])), x2 = Math.max(...pts.map((p) => p[0])), y2 = Math.max(...pts.map((p) => p[1]));
+  const topo = $("teste-barra").getBoundingClientRect().bottom + 10, w = innerWidth, h = innerHeight - topo;
+  const { x1, y1, x2, y2 } = caixaDoChao(teste.pista);
   return Math.min(w / (x2 - x1 + 200), h / (y2 - y1 + 200));
 }
 const zoomMinimoDoTeste = () => (teste.pista ? Math.min(0.5, zoomDaPistaToda() * 0.5) : 0.02);
 function verPistaToda() {
   // (a caixa de TODO o chão da pista)
-  const pts = teste.pista.pisos.flat(), topo = $("teste-barra").getBoundingClientRect().bottom + 10, w = innerWidth, h = innerHeight - topo;
-  const c = { x1: Math.min(...pts.map((p) => p[0])), y1: Math.min(...pts.map((p) => p[1])), x2: Math.max(...pts.map((p) => p[0])), y2: Math.max(...pts.map((p) => p[1])) };
+  const topo = $("teste-barra").getBoundingClientRect().bottom + 10, w = innerWidth, h = innerHeight - topo;
+  const c = caixaDoChao(teste.pista);
   teste.cam.x = (c.x1 + c.x2) / 2; teste.cam.y = (c.y1 + c.y2) / 2 - (topo / 2) / Math.max(0.01, Math.min(w / (c.x2 - c.x1 + 200), h / (c.y2 - c.y1 + 200)));
   teste.cam.zoom = Math.min(w / (c.x2 - c.x1 + 200), h / (c.y2 - c.y1 + 200));
+}
+// Só os pisos entram nesta caixa. A câmera e o tamanho da tela mudam
+// durante o teste, mas o chão é o mesmo até montar outra pista.
+const caixasDoChao = new WeakMap();
+function caixaDoChao(pista) {
+  const pronta = caixasDoChao.get(pista);
+  if (pronta) return pronta;
+  let n = 0;
+  for (const piso of pista.pisos) n += piso.length;
+  // Acima de 64 mil pontos, conserve o limite de argumentos do navegador.
+  if (n > 64000) {
+    const pts = pista.pisos.flat();
+    return { x1: Math.min(...pts.map((p) => p[0])), y1: Math.min(...pts.map((p) => p[1])), x2: Math.max(...pts.map((p) => p[0])), y2: Math.max(...pts.map((p) => p[1])) };
+  }
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  for (const piso of pista.pisos) for (const [x, y] of piso) {
+    x1 = Math.min(x1, x); y1 = Math.min(y1, y);
+    x2 = Math.max(x2, x); y2 = Math.max(y2, y);
+  }
+  const caixa = { x1, y1, x2, y2 };
+  caixasDoChao.set(pista, caixa);
+  return caixa;
 }
 // (toque: dois dedos = pinça para o zoom, como no editor)
 const dedosDoTeste = new Map();
