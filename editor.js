@@ -1408,16 +1408,35 @@ $("ed-ima").addEventListener("change", mostrarAvisoDoIma);
 mostrarAvisoDoIma();
 
 // ---------- Escolher, arrastar, alças ----------
+// A análise já traz o tipo de cada peça. A grade das paredes só faz
+// falta no primeiro ponto que não acertou nenhum dos polígonos.
+const indicesDoMouse = new WeakMap(), CELULA_DO_MOUSE = 256;
+function gradeDoMouse(paredes) {
+  const grade = new Map();
+  paredes.forEach(([x1, y1, x2, y2], i) => {
+    for (let x = Math.floor(Math.min(x1, x2) / CELULA_DO_MOUSE); x <= Math.floor(Math.max(x1, x2) / CELULA_DO_MOUSE); x++)
+      for (let y = Math.floor(Math.min(y1, y2) / CELULA_DO_MOUSE); y <= Math.floor(Math.max(y1, y2) / CELULA_DO_MOUSE); y++) {
+        const chave = x * 65536 + y;
+        if (!grade.has(chave)) grade.set(chave, []);
+        grade.get(chave).push(i);
+      }
+  });
+  return grade;
+}
 // O bloco embaixo do ponto (o de cima, se dois se cruzam)
 function blocoEm(wx, wy) {
   if (!analise || !analise.pista) return null;
-  const blocos = analise.pista.blocos;
+  const p = analise.pista, blocos = p.blocos;
+  let indice = indicesDoMouse.get(p);
+  if (!indice) {
+    indice = { pequenos: blocos.filter((b) => ehBotao(b) || ehPorta(b)), grade: null };
+    indicesDoMouse.set(p, indice);
+  }
   // (BOTÃO e PORTA são pequenos: a área de pegar é MAIOR que eles — 16 px na tela
   // além da borda — e eles ganham de quem está embaixo; 07/12, pedido do usuário)
   { const folgaP = 16 / cam.zoom; let melhor = null, dm = folgaP;
-    for (let k = blocos.length - 1; k >= 0; k--) {
-      const b = blocos[k], t = blocoPorId(b.id);
-      if (!t || (t.tipo !== "botao" && t.tipo !== "porta")) continue;
+    for (let k = indice.pequenos.length - 1; k >= 0; k--) {
+      const b = indice.pequenos[k];
       if (wx < b.caixa.x1 - folgaP || wx > b.caixa.x2 + folgaP || wy < b.caixa.y1 - folgaP || wy > b.caixa.y2 + folgaP) continue;
       for (const f of b.formas) {
         if (dentroDoPoligono(wx, wy, f)) return b.id;
@@ -1437,13 +1456,23 @@ function blocoEm(wx, wy) {
   // de várias": só o CHÃO contava; a PAREDE — desenhada grossa —, o VÃO do canhão
   // e os buracos eram "vazio". Agora também a parede mais perto, a até 12 px na
   // tela + a meia grossura dela, e o vão do canhão entre a boca e o pouso.)
-  const p = analise.pista, folga = 12 / cam.zoom + 9;
-  let melhor = null, dm = folga;
-  (p.paredes || []).forEach(([x1, y1, x2, y2], i) => {
-    const dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((wx - x1) * dx + (wy - y1) * dy) / l2));
-    const d = Math.hypot(wx - x1 - t * dx, wy - y1 - t * dy);
-    if (d < dm && p.blocoDaParede[i] !== undefined) { dm = d; melhor = p.blocoDaParede[i]; }
-  });
+  const folga = 12 / cam.zoom + 9, margem = folga + 1;  // sobra na busca, limite exato na distância
+  if (!indice.grade) indice.grade = gradeDoMouse(p.paredes || []);
+  let melhor = null, dm = folga, primeiro = -1;
+  for (let x = Math.floor((wx - margem) / CELULA_DO_MOUSE); x <= Math.floor((wx + margem) / CELULA_DO_MOUSE); x++)
+    for (let y = Math.floor((wy - margem) / CELULA_DO_MOUSE); y <= Math.floor((wy + margem) / CELULA_DO_MOUSE); y++) {
+      const lista = indice.grade.get(x * 65536 + y);
+      if (!lista) continue;
+      for (const i of lista) {
+        const [x1, y1, x2, y2] = p.paredes[i];
+        const dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((wx - x1) * dx + (wy - y1) * dy) / l2));
+        const d = Math.hypot(wx - x1 - t * dx, wy - y1 - t * dy);
+        // Empate: a primeira parede na pista, mesmo se visitada por último.
+        if ((d < dm || (d === dm && i < primeiro)) && p.blocoDaParede[i] !== undefined) {
+          dm = d; primeiro = i; melhor = p.blocoDaParede[i];
+        }
+      }
+    }
   if (melhor !== null) return melhor;
   for (const c of p.canhoes || []) {
     if (c.bloco === undefined || !c.area) continue;
