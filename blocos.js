@@ -1165,6 +1165,33 @@ function distanciaAoPedaco(x, y, [ax, ay, bx, by]) {
   const dx = bx - ax, dy = by - ay, n = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / n));
   return Math.hypot(x - ax - t * dx, y - ay - t * dy);
 }
+// A mesma regra de dentroDoPoligono, só com as arestas que podem
+// cruzar a horizontal do ponto. Cada faixa inclui as duas pontas.
+function prepararPoligono(p) {
+  const c = caixaDe(p), altura = Math.max(1, (c.y2 - c.y1) / 16);
+  const faixas = Array.from({ length: 17 }, () => []);
+  for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+    const a = p[i], b = p[j];
+    if (a[1] === b[1]) continue;
+    const ini = Math.floor((Math.min(a[1], b[1]) - c.y1) / altura);
+    const fim = Math.floor((Math.max(a[1], b[1]) - c.y1) / altura);
+    for (let k = ini; k <= fim; k++) faixas[k].push(a, b);
+  }
+  return { c, altura, faixas, finita: [c.x1, c.y1, c.x2, c.y2].every(Number.isFinite) };
+}
+// (devolve undefined quando a faixa não serve: coordenada não finita)
+function dentroDaFaixa(x, y, { c, altura, faixas, finita }) {
+  if (!finita) return undefined;
+  if (y < c.y1 || y >= c.y2 || x < c.x1 - 1 || x > c.x2 + 1) return false;
+  const pares = faixas[Math.floor((y - c.y1) / altura)];
+  if (!pares) return undefined;
+  let d = false;
+  for (let i = 0; i < pares.length; i += 2) {
+    const a = pares[i], b = pares[i + 1];
+    if ((a[1] > y) !== (b[1] > y) && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) d = !d;
+  }
+  return d;
+}
 const CELULA_DOS_LADOS = 64;
 function ladosDasParedes(paredes, blocoDaParede, chaoDosBlocos) {
   // (uma grade das paredes, para olhar só as perto)
@@ -1178,9 +1205,24 @@ function ladosDasParedes(paredes, blocoDaParede, chaoDosBlocos) {
         grade.get(k).push(i);
       }
   });
+  const preparados = new Map();
+  const dentro = (x, y, q) => {
+    if (q.length < 16) return dentroDoPoligono(x, y, q);
+    let poligono = preparados.get(q);
+    if (!poligono) { poligono = prepararPoligono(q); preparados.set(q, poligono); }
+    return dentroDaFaixa(x, y, poligono) ?? dentroDoPoligono(x, y, q);
+  };
   const cabe = (x, y, eu) => {
     const l = grade.get(chave(Math.floor(x / CELULA_DOS_LADOS), Math.floor(y / CELULA_DOS_LADOS))) || [];
-    return !l.some((i) => i !== eu && distanciaAoPedaco(x, y, paredes[i]) < CABE_UMA_BOLINHA - 1);
+    const m = CABE_UMA_BOLINHA;  // um pixel de sobra em relação ao teste exato
+    for (const i of l) {
+      if (i === eu) continue;
+      const w = paredes[i];
+      if (x < Math.min(w[0], w[2]) - m || x > Math.max(w[0], w[2]) + m ||
+          y < Math.min(w[1], w[3]) - m || y > Math.max(w[1], w[3]) + m) continue;
+      if (distanciaAoPedaco(x, y, w) < m - 1) return false;
+    }
+    return true;
   };
   return paredes.map((w, i) => {
     const chao = chaoDosBlocos.get(blocoDaParede[i]);
@@ -1188,7 +1230,7 @@ function ladosDasParedes(paredes, blocoDaParede, chaoDosBlocos) {
     const [x1, y1, x2, y2] = w, dx = x2 - x1, dy = y2 - y1, l = Math.hypot(dx, dy);
     if (l < 1e-6) return 0;
     const nx = -dy / l, ny = dx / l, mx = (x1 + x2) / 2, my = (y1 + y2) / 2, k = CABE_UMA_BOLINHA + 1;
-    const noChao = (x, y) => chao.pisos.some((q) => dentroDoPoligono(x, y, q)) && !chao.miolos.some((q) => dentroDoPoligono(x, y, q)) && cabe(x, y, i);
+    const noChao = (x, y) => chao.pisos.some((q) => dentro(x, y, q)) && !chao.miolos.some((q) => dentro(x, y, q)) && cabe(x, y, i);
     const esquerda = noChao(mx + nx * k, my + ny * k), direita = noChao(mx - nx * k, my - ny * k);
     return esquerda && direita ? 0 : esquerda ? 1 : direita ? -1 : 2;
   });
