@@ -259,10 +259,12 @@ export function criarSimulacao(RAPIER, pista, opcoes = {}) {
   return colocarBolinhas(criarMundo(RAPIER, pista, opcoes), opcoes);
 }
 // (12/12) A pista montada é uma foto do editor. Recomeçar usa a mesma foto.
-// Se mexer nos blocos, chega outra. As grades e medidas são só de leitura.
+// Se mexer nos blocos, chega outra. As grades e medidas são só de leitura,
+// e a pista também: nada pode mudar pista.caixas, pista.largada nem
+// pista.paredes depois de montada, senão o próximo mundo usa o preparo velho.
 // O preparo vive enquanto a pista viver (o WeakMap deixa ela ir embora).
 // Na Maratona da 2.95, largar do checkpoint caiu de 2.684 pra 35 ms
-// em janela.
+// em janela (medido na 2.95).
 const dadosDasPistas = new WeakMap();
 function dadosDaPista(pista) {
   let dados = dadosDasPistas.get(pista);
@@ -1705,6 +1707,8 @@ function choquesNoAr(sim) {
 // (paredes, pinos, bumper, caixa, roleta, canhão) saem do mundo. Quem estava em
 // cima fica sem chão e cai pela regra de sempre: nada novo a cada passo, o
 // custo é só no momento da queda. Só depende do passo: igual em todas as páginas.
+// (as listas da grade são compartilhadas entre corridas da mesma pista: troque a
+// lista inteira, nunca altere uma por dentro com push/splice)
 function tirarDaGrade(grade, forma, indices, folga, C) {
   for (const n of indices) {
     let a1 = Infinity, a2 = -Infinity, b1 = Infinity, b2 = -Infinity;
