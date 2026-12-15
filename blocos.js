@@ -1304,7 +1304,8 @@ function formasSeTocam(pista, a, b, encolhidas) {
     const u = encolhidas[i] ??= encolherZona(pista.zonas[i].poligono);
     const v = encolhidas[j] ??= encolherZona(pista.zonas[j].poligono);
     const c = u.caixa, d = v.caixa;
-    if (c.x2 < d.x1 || d.x2 < c.x1 || c.y2 < d.y1 || d.y2 < c.y1) continue;
+    // (1 px de folga: o teste de dentro arredonda e pode passar da caixa)
+    if (c.x2 < d.x1 - 1 || d.x2 < c.x1 - 1 || c.y2 < d.y1 - 1 || d.y2 < c.y1 - 1) continue;
     const p = u.pontos, q = v.pontos;
     let toca = p.some(([x, y]) => dentroDoPoligono(x, y, q)) || q.some(([x, y]) => dentroDoPoligono(x, y, p));
     // (um atravessando o outro, sem ponta dentro: as bordas se cruzam)
