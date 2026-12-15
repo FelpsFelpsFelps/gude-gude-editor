@@ -207,6 +207,7 @@ function aoTestar(def, aoVoltar) {
   const analise = montarPista(def, { quantas: 1000 });
   if (!podeTestar(analise)) return (analise.erros.find((e) => !e.semFinal) || analise.erros[0] || { texto: "A pista tem um problema." }).texto;
   teste.def = def; teste.pista = analise.pista; teste.voltar = aoVoltar; teste.desenho = null;
+  teste.batalhaLocal = false;
   teste.checkpoints = (Array.isArray(def.checkpoints) ? def.checkpoints : []).filter((q) => Array.isArray(q)).slice(0, 3)
     .sort((a, b) => distanciaNoCaminho(analise.pista, a) - distanciaNoCaminho(analise.pista, b));   // (na ordem da pista)
   teste.comeco = teste.checkpoints.length ? 0 : -1;
@@ -265,9 +266,11 @@ async function recomecar(manterCamera = false) {
   if (!teste.rodando) { teste.rodando = true; teste.quadro = requestAnimationFrame(quadro); }   // (a pista já aparece enquanto a física carrega)
   let opcoes;
   if (querWorker) {
-    if (teste.sim?.batalha) teste.workerIndisponivel = true;
-    fecharMotorDoTeste(teste.workerIndisponivel);
-    if (!teste.workerIndisponivel) {
+    // (a batalha roda na página só nesta abertura; falha do Worker vale pra sessão)
+    if (teste.sim?.batalha) teste.batalhaLocal = true;
+    const naPagina = teste.workerIndisponivel || teste.batalhaLocal;
+    fecharMotorDoTeste(naPagina);
+    if (!naPagina) {
       try {
         opcoes = opcoesDaSimulacaoDoTeste();
         await recomecarNoWorker(vez, opcoes);
@@ -691,8 +694,9 @@ async function continuarBatalhaNaPagina(sim, motor, passos) {
   local.batalha = sim.batalha;
   motor.fechar(true);
   teste.motor = null;
-  teste.workerIndisponivel = true;
+  teste.batalhaLocal = true;
   Object.assign(sim, local);
+  if (teste.desenho) teste.desenho.simDosChoques = null;   // (as bolinhas agora são outros objetos)
 }
 function pintarQuadroDoTeste(sim, agora, cam) {
   const fracao = teste.acumulado / PASSO, dpr = Math.min(2, window.devicePixelRatio || 1);
