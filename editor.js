@@ -25,7 +25,7 @@
 //  - Pista nova começa VAZIA (28/11); blocos novos vêm com o giro padrão (30°).
 // As pistas ficam no PROGRAMA (pistas_personalizadas.json, com modo "cima").
 
-import { BLOCOS, GRUPOS, degrauDe, quantosDegraus, valorDoDegrau, TEMA_DE_CIMA, blocoNovo, conexoesDoBloco, dentroDoPoligono, emSequencia, encadear, encaixar,
+import { BLOCOS, GRUPOS, degrauDe, quantosDegraus, valorDoDegrau, TEMA_DE_CIMA, blocoNovo, chaveDaMontagem, conexoesDoBloco, dentroDoPoligono, emSequencia, encadear, encaixar,
          TAMANHO_DO_CAMPO, contornoDaPorta, contornoDaSaidaDePortal, geometriaDoBloco, montarPista, normalizarGiro, parametrosDoBloco, podeTestar, transformacao } from "./blocos.js";
 import { COR_DO_PORTAL, desenharBandeira, desenharBotoesEPortasSimples, desenharCanhaoDeCima, desenharFaixasDaChegada, desenharFunilSimples, desenharPistaPequena, desenharPortaisSimples, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
 import { TEMAS } from "./temas.js";
@@ -83,6 +83,7 @@ let rascunho = null;            // {id, nome, tema, blocos} (+ comunidade, autor
 let travada = false;
 let salvoComo = "";
 let analise = null;             // montarPista(rascunho)
+let montagemCompleta = null;    // {chave, analise}, sem os avisos de choque do editor
 let marcados = new Set();       // ids dos blocos escolhidos
 let copiados = null;
 let proximoId = 1;
@@ -175,6 +176,7 @@ function fecharEditor() {
   aberto = false;
   $("editor").hidden = true;
   rascunho = null;
+  montagemCompleta = null;
   if (aoSair) aoSair();
 }
 
@@ -258,11 +260,11 @@ function paraMontagemLivre() {
   for (const b of rascunho.blocos) b.params = { ...parametrosDoBloco(b.tipo, b.params), giro: normalizarGiro(Number(b.params && b.params.giro) || 0) };
 }
 // (editor externo) abrir uma pista vinda de um código (decodificar em codigo.js)
-function abrirDefinicao(def) {
+function abrirDefinicao(def, montada) {
   rascunho = { id: null, nome: def.nome, tema: TEMAS[def.tema] ? def.tema : TEMA_DE_CIMA, blocos: JSON.parse(JSON.stringify(def.blocos)), autor: def.autor || "", jogo: def.jogo || null };
   paraMontagemLivre();
   salvoComo = foto();
-  abrirConstrucao();
+  abrirConstrucao(montada);
 }
 // O tema das PISTAS NOVAS (02/12, pedido do usuário: o Natal; as oficiais, as
 // salvas e as abertas por código continuam com o delas). Indisponível = Clássico.
@@ -278,7 +280,8 @@ $("ed-nova").addEventListener("click", () => { if (podeMexer()) novaPista(); });
 $("ed-voltar-selecao").addEventListener("click", fecharEditor);
 
 // ---------- Construção ----------
-function abrirConstrucao() {
+function abrirConstrucao(montada = null) {
+  montagemCompleta = montada;
   $("ed-lista").hidden = true;
   $("ed-construcao").hidden = false;
   proximoId = Math.max(0, ...rascunho.blocos.map((b) => b.id)) + 1;
@@ -327,6 +330,7 @@ function sairDaConstrucao() {
   fecharTemas();
   if (mudou() && !confirmar($("ed-sair"), EXTERNO ? "Sair sem gerar o código?" : "Sair sem salvar?")) return;
   rascunho = null;
+  montagemCompleta = null;   // (não segura a última pista montada na lista)
   mostrarLista();
   buscarLista();
 }
@@ -485,12 +489,13 @@ function testar() {
   $("editor").hidden = true;
   fecharTemas();
   const copia = JSON.parse(JSON.stringify({ nome: rascunho.nome, tema: rascunho.tema, modo: "cima", blocos: rascunho.blocos, jogo: rascunho.jogo, checkpoints: checkpointsNoMundo() }));
-  const erro = aoTestar(copia, () => {
+  const erro = aoTestar(copia, (falha) => {
     $("editor").hidden = false;
     ajustarTela();
     requestAnimationFrame(quadro);
-    recado("Voltou do teste.", "ok");
-  });
+    if (falha) recado(`Para testar: ${falha}`, "erro");
+    else recado("Voltou do teste.", "ok");
+  }, montagemCompleta);
   // (recusou na hora: o próximo quadro do editor já estava marcado — pedir outro deixava dois ciclos)
   if (erro) { $("editor").hidden = false; recado(`Para testar: ${erro}`, "erro"); }
 }
@@ -639,7 +644,13 @@ function reanalisar() {
   arrumarPortais();
   arrumarBotoes();
   anotarMudanca();
-  analise = montarPista(rascunho, { quantas: 1000, campo: TAMANHO_DO_CAMPO });   // (campo: 02/12, o limite do campo)
+  // (03/12) Sem mudanças, Testar evita duas remontagens.
+  // Os avisos do editor continuam sendo refeitos aqui.
+  const chave = chaveDaMontagem(rascunho);
+  if (chave === null || montagemCompleta?.chave !== chave) montagemCompleta = { chave, analise: montarPista(rascunho, { quantas: 1000, campo: TAMANHO_DO_CAMPO }) };
+  const montada = montagemCompleta.analise;
+  // (a lista na pista lida e no Testar é a original, sem os avisos do editor)
+  analise = { ...montada, avisos: [...montada.avisos] };
   msDosEncontros = analise.pista.msDosEncontros || 0;
   conferirCampo(analise);
   avisarChoquesNoAr(analise);
@@ -877,10 +888,13 @@ function avisarChoquesNoAr(an, arrastando = false) {
   if (!an) return;
   // (no ARRASTO, no máximo a cada 120 ms: entre uma conta e outra fica a de antes)
   const agora = performance.now();
-  if (arrastando && agora - choquesDoArrasto.quando < 120) an.choques = choquesDoArrasto.lista;
-  else { an.choques = choquesDosCanhoes(an.pista); choquesDoArrasto = { quando: arrastando ? agora : -Infinity, lista: an.choques }; }
+  if (!arrastando || agora - choquesDoArrasto.quando >= 120) choquesDoArrasto = { quando: arrastando ? agora : -Infinity, lista: choquesDosCanhoes(an.pista) };
+  porAvisosDeChoque(an, choquesDoArrasto.lista);
+}
+function porAvisosDeChoque(an, choques) {
+  an.choques = choques;
   // (um aviso por choque, mostrado no painel dos DOIS canhões: blocos)
-  for (const q of an.choques) an.avisos.push({ texto: "Choque no ar", bloco: q.a.bloco, blocos: [q.a.bloco, q.b.bloco], ir: q.centro, choque: true });
+  for (const q of choques) an.avisos.push({ texto: "Choque no ar", bloco: q.a.bloco, blocos: [q.a.bloco, q.b.bloco], ir: q.centro, choque: true });
 }
 // O CONTADOR DE PEÇAS (01/12, pedidos do usuário): ícone de peça + "10/200",
 // AO LADO DA ENGRENAGEM (#ed-gaveta: a engrenagem e ele numa linha, #ed-linha-gaveta);
@@ -3151,16 +3165,16 @@ const LADO_DA_CAMADA = 2048, ESPERA_DA_CAMADA = 150;
 // (uma "fábrica" de camadas: cada tela tem a sua — o editor e o TESTE 2D do
 // editor público, que importa daqui; 03/12)
 export function fazerCamadas() {
-  let feita = null, vista = { p: null, desde: 0 };
-  return (p, paleta, tema, zoom, dpr, agora) => {
-    if (vista.p !== p) vista = { p, desde: agora };
+  let feita = null, vista = { identidade: null, desde: 0 };
+  return (p, paleta, tema, zoom, dpr, agora, identidade = p) => {
+    if (vista.identidade !== identidade) vista = { identidade, desde: agora };
     const cx = p.caixa;
     if (!cx || !p.blocos || !p.blocos.length) return null;
     const escala = Math.pow(2, Math.ceil(Math.log2(zoom * dpr)));
     const margem = 60, x = cx.x1 - margem, y = cx.y1 - margem, w = cx.x2 - cx.x1 + margem * 2, h = cx.y2 - cx.y1 + margem * 2;
     const W = Math.ceil(w * escala), H = Math.ceil(h * escala);
     if (W > LADO_DA_CAMADA || H > LADO_DA_CAMADA || W < 1 || H < 1) return null;
-    if (feita && feita.p === p && feita.tema === tema && feita.escala === escala) return feita;
+    if (feita && feita.identidade === identidade && feita.tema === tema && feita.escala === escala) return feita;
     if (agora - vista.desde < ESPERA_DA_CAMADA) return null;   // (a pista acabou de mudar: desenha direto)
     const fazer = () => { const c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d"); g.setTransform(escala, 0, 0, escala, -x * escala, -y * escala); return [c, g]; };
     const [chao, gc] = fazer(), [paredes, gp] = fazer();
@@ -3170,7 +3184,7 @@ export function fazerCamadas() {
     // perto, 1,5 px na tela, como no desenho direto)
     desenharParedesDaPista(gp, caminhos, paleta, 1.5 / (escala / dpr / Math.SQRT2));
     if (feita) { feita.chao.width = feita.paredes.width = 0; }   // (libera a memória da anterior)
-    feita = { p, tema, escala, chao, paredes, x, y, w, h };
+    feita = { identidade, tema, escala, chao, paredes, x, y, w, h };
     return feita;
   };
 }
@@ -3182,7 +3196,8 @@ tela.addEventListener("contextrestored", () => {
   const refazer = () => { camadasDoEditor = fazerCamadas(); ultimoDesenho = { chave: "", quando: 0, analise: null }; if (aberto && rascunho && !$("ed-construcao").hidden && !$("editor").hidden) redesenharPrevias(); };
   refazer(); setTimeout(refazer, 1000);
 });
-const camadasDaPista = (p, paleta, agora) => camadasDoEditor(p, paleta, rascunho.tema, cam.zoom, dpr, agora);
+// Uma nova análise reinicia a espera da camada, mesmo com a geometria reaproveitada.
+const camadasDaPista = (p, paleta, agora) => camadasDoEditor(p, paleta, rascunho.tema, cam.zoom, dpr, agora, analise);
 function quadro(agora = performance.now()) {
   if (!aberto || !rascunho || $("ed-construcao").hidden || $("editor").hidden) return;
   andarComAsTeclas(agora);
