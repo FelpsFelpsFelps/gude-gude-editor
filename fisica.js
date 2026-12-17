@@ -236,6 +236,17 @@ function classeNoContorno(x, c) {
   }
   return c.classe;
 }
+// A zona e o piso consultam o bloco a cada passo. Indexa direto por linha
+// e coluna, salvo em caixas muito esparsas (mais de 64 bytes por chave).
+function indiceDosBlocos(tamanho, chaves) {
+  if (tamanho > 16 * chaves) return new Map();
+  const numeros = new Uint32Array(tamanho);  // zero é ausência de bloco
+  return {
+    size: 0,
+    set(k, base) { numeros[k] = base / CELULAS_POR_BLOCO + 1; this.size++; },  // cada bloco entra uma única vez
+    get(k) { const n = numeros[k]; return n ? (n - 1) * CELULAS_POR_BLOCO : undefined; },
+  };
+}
 function montarCelulas(sim) {
   const zonas = sim.pista.zonas || [];
   if (!zonas.length) return null;
@@ -251,9 +262,10 @@ function montarCelulas(sim) {
   const coluna0 = Math.floor(x1 / CELULA), linha0 = Math.floor(y1 / CELULA);
   const coluna1 = Math.floor((x1 + (nx - 0.5) * LADO) / CELULA), linha1 = Math.floor((y1 + (ny - 0.5) * LADO) / CELULA);
   const dx = x1 / LADO - coluna0 * LADO_DO_BLOCO, dy = y1 / LADO - linha0 * LADO_DO_BLOCO;
-  const colunas = coluna1 - coluna0 + 1, blocos = new Map(), linhas = new Map();
+  const colunas = coluna1 - coluna0 + 1, linhas = new Map();
   const chaves = new Set(sim.grade.keys());
   if (sim.gradeDosPisos) for (const chave of sim.gradeDosPisos.keys()) chaves.add(chave);
+  const blocos = indiceDosBlocos(colunas * (linha1 - linha0 + 1), chaves.size);
   for (const chave of chaves) {
     // A chave grossa é coluna * 65536 + linha, inclusive com linha negativa.
     // Enumera só as coordenadas com essa chave que cabem na caixa antiga.
