@@ -89,16 +89,20 @@ const CELULA = 120;  // px: a grade para achar a zona de um ponto rápido
 const CELULA_PADRAO = CELULA;
 function montarGrade(zonas, folga = 0, CELULA = CELULA_PADRAO) {
   const grade = new Map();
-  zonas.forEach((z, indice) => {
-    const xs = z.poligono.map((p) => p[0]), ys = z.poligono.map((p) => p[1]);
-    for (let i = Math.floor((Math.min(...xs) - folga) / CELULA); i <= Math.floor((Math.max(...xs) + folga) / CELULA); i++) {
-      for (let j = Math.floor((Math.min(...ys) - folga) / CELULA); j <= Math.floor((Math.max(...ys) + folga) / CELULA); j++) {
-        const k = i * 65536 + j;
-        if (!grade.has(k)) grade.set(k, []);
-        grade.get(k).push(indice);
+  for (let indice = 0; indice < zonas.length; indice++) {
+    const poligono = zonas[indice].poligono;
+    let x1 = Infinity, x2 = -Infinity, y1 = Infinity, y2 = -Infinity;
+    // (sem os vetores xs/ys e sem o spread: o mesmo mínimo e máximo, um laço só)
+    for (let n = 0; n < poligono.length; n++) { const q = poligono[n]; x1 = Math.min(x1, q[0]); x2 = Math.max(x2, q[0]); y1 = Math.min(y1, q[1]); y2 = Math.max(y2, q[1]); }
+    const i0 = Math.floor((x1 - folga) / CELULA), i1 = Math.floor((x2 + folga) / CELULA);
+    const j0 = Math.floor((y1 - folga) / CELULA), j1 = Math.floor((y2 + folga) / CELULA);
+    for (let i = i0; i <= i1; i++) {
+      for (let j = j0; j <= j1; j++) {
+        const k = i * 65536 + j, lista = grade.get(k);
+        if (lista) lista.push(indice); else grade.set(k, [indice]);
       }
     }
-  });
+  }
   return grade;
 }
 // (o editor: as setas do "Sentido da pista" usam a MESMA regra da física —
