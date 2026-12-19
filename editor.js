@@ -3025,8 +3025,11 @@ function prepararSetas() {
   // se cruzavam saíam duas setas no mesmo ponto)
   const e = 110, direcao = direcoesDaPista(analise.pista), vistos = new Set();
   analise.pista.zonas.forEach((z, iz) => {
-    const xs = z.poligono.map((q) => q[0]), ys = z.poligono.map((q) => q[1]);
-    for (let x = Math.ceil(Math.min(...xs) / e) * e; x <= Math.max(...xs); x += e) for (let y = Math.ceil(Math.min(...ys) / e) * e; y <= Math.max(...ys); y += e) {
+    // (a caixa do polígono, uma vez por zona: antes o mínimo e o máximo eram refeitos a cada passo dos laços)
+    let x1 = Infinity, x2 = -Infinity, y1 = Infinity, y2 = -Infinity;
+    for (const q of z.poligono) { x1 = Math.min(x1, q[0]); x2 = Math.max(x2, q[0]); y1 = Math.min(y1, q[1]); y2 = Math.max(y2, q[1]); }
+    const yInicial = Math.ceil(y1 / e) * e;
+    for (let x = Math.ceil(x1 / e) * e; x <= x2; x += e) for (let y = yInicial; y <= y2; y += e) {
       const chave = x + "," + y;
       if (vistos.has(chave) || !dentroDoPoligono(x, y, z.poligono)) continue;
       vistos.add(chave);
