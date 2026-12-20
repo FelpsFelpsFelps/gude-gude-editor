@@ -3010,8 +3010,9 @@ function superAmostrar(ctx, c, desenhar) {
 // Índice de caixas por trechos da plataforma, só para as paredes.
 // As folhas conservam a ordem da pista, inclusive nas emendas.
 function indiceDaPlataforma(d) {
-  if (d.indiceDaPlataforma) return d.indiceDaPlataforma;
-  const paredes = d.pista.paredes;
+  // (refeito se a pista ou a lista de paredes mudar no mesmo desenho)
+  const paredes = d.pista.paredes, feito = d.indiceDaPlataforma;
+  if (feito && feito.paredes === paredes && feito.quantas === paredes.length) return feito;
   function montar(de, ate) {
     if (ate - de > 16) {
       const meio = (de + ate) >>> 1, a = montar(de, meio), b = montar(meio, ate);
@@ -3032,7 +3033,7 @@ function indiceDaPlataforma(d) {
     return { de, ate, x1: x1 - folga, y1: y1 - folga, x2: x2 + folga, y2: y2 + folga };
   }
   const raiz = montar(0, paredes.length);
-  return d.indiceDaPlataforma = (x, y, alcance) => {
+  const consultar = (x, y, alcance) => {
     const lista = [];
     function visitar(no) {
       if (no.x2 < x - alcance || no.x1 > x + alcance || no.y2 < y - alcance || no.y1 > y + alcance) return;
@@ -3042,6 +3043,8 @@ function indiceDaPlataforma(d) {
     visitar(raiz);
     return lista;
   };
+  consultar.paredes = paredes; consultar.quantas = paredes.length;
+  return d.indiceDaPlataforma = consultar;
 }
 function desenharCanhao(ctx, c, d, alto, disparo, parte = null, jaAmostrado = false, dentro = null) {
   if (parte !== "clarao" && !jaAmostrado && superAmostrar(ctx, c, (g) => desenharCanhao(g, c, d, alto, disparo, "corpo", true, dentro))) {
