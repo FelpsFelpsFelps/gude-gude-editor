@@ -790,7 +790,7 @@ function choquesDosCanhoes(p) {
       return candidatos?.some((q) => dentroDoPoligono(x, y, q));
     }).length / pts.length;
     const cx = pts.reduce((s, q) => s + q[0], 0) / pts.length, cy = pts.reduce((s, q) => s + q[1], 0) / pts.length;
-    lista.push({ a: canhoes[a], b: canhoes[b], pontos: pts, centro: [cx, cy], contorno: contornoDeGosma(pts, cx, cy, canhoes[a].bloco * 7 + canhoes[b].bloco),
+    lista.push({ a: canhoes[a], b: canhoes[b], pontos: pts, centro: [cx, cy], par, contorno: par.contorno,
                  chance: forca >= 0.35 ? "alta" : forca >= 0.15 ? "média" : "baixa",
                  depois: comChao >= 0.8 ? "continuam" : comChao <= 0.2 ? "caem da pista" : "algumas caem" });
   }
@@ -850,7 +850,9 @@ function desenharChoquePossivel(ctx, q, z) {
   // (listras do mesmo tamanho na tela, com qualquer zoom)
   listrasDoChoque.setTransform(new DOMMatrix().scale(dpr / z));
   // a gosma: curva macia passando pelo meio de cada lado do contorno
-  const c = q.contorno, meio = (u, v) => [(u[0] + v[0]) / 2, (u[1] + v[1]) / 2];
+  // (feito na primeira pintura deste par, só quando um dos dois canhões é escolhido)
+  const par = q.par || q;
+  const c = (q.contorno ??= (par.contorno ??= contornoDeGosma(q.pontos, q.centro[0], q.centro[1], q.a.bloco * 7 + q.b.bloco))), meio = (u, v) => [(u[0] + v[0]) / 2, (u[1] + v[1]) / 2];
   ctx.beginPath();
   ctx.moveTo(...meio(c[c.length - 1], c[0]));
   for (let i = 0; i < c.length; i++) { const m = meio(c[i], c[(i + 1) % c.length]); ctx.quadraticCurveTo(c[i][0], c[i][1], m[0], m[1]); }
