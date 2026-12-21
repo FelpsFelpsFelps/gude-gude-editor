@@ -808,8 +808,7 @@ function faixaDoVoo(c) {
   const meia = (lista) => { const h = []; for (const q of lista) { while (h.length >= 2 && vira(h[h.length - 2], h[h.length - 1], q) <= 0) h.pop(); h.push(q); } h.pop(); return h; };
   return [...meia(pts), ...meia(pts.slice().reverse())];
 }
-function desenharFaixaDoVoo(ctx, c, escolhido) {
-  const pol = faixaDoVoo(c);
+function desenharFaixaDoVoo(ctx, c, escolhido, pol = dadosDaFaixaDoVoo(c).pol) {
   ctx.fillStyle = escolhido ? "rgba(147, 197, 253, 0.22)" : "rgba(147, 197, 253, 0.07)";
   ctx.beginPath(); pol.forEach((q, i) => (i ? ctx.lineTo(...q) : ctx.moveTo(...q))); ctx.closePath(); ctx.fill();
   if (escolhido) { ctx.strokeStyle = "rgba(147, 197, 253, 0.6)"; ctx.lineWidth = 2 / cam.zoom; ctx.setLineDash([10 / cam.zoom, 8 / cam.zoom]); ctx.stroke(); ctx.setLineDash([]); }
@@ -3111,6 +3110,83 @@ function conferirCampo(an) {
 //      tela, é barato). A ordem do desenho continua a mesma (chão, destaques,
 //      turbos, paredes...).
 const caminhosGuardados = new WeakMap();
+const blocosPorIdGuardados = new WeakMap();
+const caminhosDoDestaque = new WeakMap();
+const voosDasFaixas = new WeakMap();
+const canhoesGuardados = new WeakMap();
+const caixasDeGosma = new WeakMap();
+const ocupadasGuardadas = new WeakMap();
+const CONEXOES_VAZIAS = new Set();
+function dadosDaFaixaDoVoo(c) {
+  let d = voosDasFaixas.get(c);
+  if (d) return d;
+  const pol = faixaDoVoo(c);
+  const L = c.velocidade * 30 * c.duracao;
+  const ax = c.de[0] + c.dir[0] * L, ay = c.de[1] + c.dir[1] * L;
+  const arco = (c.altura || 120) * 0.9 + 17;
+  let x1 = Math.min(c.de[0] - 262, ax - 172), x2 = Math.max(c.de[0] + 262, ax + 172);
+  let y1 = Math.min(c.de[1] - 262, ay - 172, Math.min(c.de[1], ay) - arco);
+  let y2 = Math.max(c.de[1] + 262, ay + 172, Math.max(c.de[1], ay) + 17);
+  for (const [x, y] of pol) {
+    if (x < x1) x1 = x; if (x > x2) x2 = x;
+    if (y < y1) y1 = y; if (y > y2) y2 = y;
+  }
+  d = { c, pol, caixa: { x1, y1, x2, y2 } };
+  voosDasFaixas.set(c, d);
+  return d;
+}
+function dadosDosCanhoes(cans) {
+  let dc = canhoesGuardados.get(cans);
+  if (dc) return dc;
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  const itens = new Array(cans.length);
+  for (let i = 0; i < cans.length; i++) {
+    const d = dadosDaFaixaDoVoo(cans[i]), cx = d.caixa;
+    itens[i] = d;
+    if (cx.x1 < x1) x1 = cx.x1; if (cx.x2 > x2) x2 = cx.x2;
+    if (cx.y1 < y1) y1 = cx.y1; if (cx.y2 > y2) y2 = cx.y2;
+  }
+  dc = { itens, caixa: { x1, y1, x2, y2 } };
+  canhoesGuardados.set(cans, dc);
+  return dc;
+}
+function caixaDaGosma(q) {
+  let cx = caixasDeGosma.get(q);
+  if (cx) return cx;
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  if (q.contorno) {
+    for (const [x, y] of q.contorno) {
+      if (x < x1) x1 = x; if (x > x2) x2 = x;
+      if (y < y1) y1 = y; if (y > y2) y2 = y;
+    }
+  } else {
+    const [ox, oy] = q.centro;
+    let px1 = ox, py1 = oy, px2 = ox, py2 = oy;
+    for (const [x, y] of q.pontos) {
+      if (x < px1) px1 = x; if (x > px2) px2 = x;
+      if (y < py1) py1 = y; if (y > py2) py2 = y;
+    }
+    const rmax = (Math.hypot(Math.max(ox - px1, px2 - ox), Math.max(oy - py1, py2 - oy)) + 18) * 1.115;
+    x1 = ox - rmax; x2 = ox + rmax; y1 = oy - rmax; y2 = oy + rmax;
+  }
+  cx = { x1, y1, x2, y2 };
+  caixasDeGosma.set(q, cx);
+  return cx;
+}
+function desenharConexao(ctx, k, ehSaida, ocupada, r, lwCon) {
+  const [x, y] = k.p;
+  if (ocupada) {
+    if (!ehSaida) return;
+    ctx.fillStyle = "rgba(110, 231, 168, 0.8)";
+    ctx.beginPath(); ctx.arc(x, y, r * 0.45, 0, Math.PI * 2); ctx.fill();
+    return;
+  }
+  const nx = -Math.sin(k.t), ny = Math.cos(k.t), m = k.W / 2, cor = ehSaida ? "#fb923c" : "#6ee7a8";
+  ctx.strokeStyle = cor; ctx.lineWidth = lwCon;
+  ctx.beginPath(); ctx.moveTo(x + nx * m, y + ny * m); ctx.lineTo(x - nx * m, y - ny * m); ctx.stroke();
+  ctx.fillStyle = cor;
+  ctx.beginPath(); ctx.moveTo(x + Math.cos(k.t) * r * 2.2, y + Math.sin(k.t) * r * 2.2); ctx.lineTo(x + nx * r, y + ny * r); ctx.lineTo(x - nx * r, y - ny * r); ctx.closePath(); ctx.fill();
+}
 export function caminhosDaPista(p) {
   let c = caminhosGuardados.get(p);
   if (c) return c;
@@ -3220,6 +3296,9 @@ function quadro(agora = performance.now()) {
       ctx.setLineDash([]);
     }
   }
+  const meiaLarg = w / (2 * z), meiaAlt = h / (2 * z);
+  const visX1 = cam.x - meiaLarg, visX2 = cam.x + meiaLarg;
+  const visY1 = cam.y - meiaAlt, visY2 = cam.y + meiaAlt;
   if (p) {
     const minimo = 1.5 / cam.zoom;
     ctx.lineJoin = "round"; ctx.lineCap = "round";
@@ -3228,21 +3307,49 @@ function quadro(agora = performance.now()) {
     if (camadas) ctx.drawImage(camadas.chao, camadas.x, camadas.y, camadas.w, camadas.h);
     else desenharChaoDaPista(ctx, caminhosDaPista(p), paleta);
     if (p.vistaDaLargada) { /* (a caixa da largada já é piso) */ }
+    let porId = null;
+    const folgaDestaque = Math.max(4, 2.5 / cam.zoom) + 4 / cam.zoom;
+    const recortarBlocos = p.blocos.length >= 24 && (!p.caixa || visX1 > p.caixa.x1 - folgaDestaque || visX2 < p.caixa.x2 + folgaDestaque || visY1 > p.caixa.y1 - folgaDestaque || visY2 < p.caixa.y2 + folgaDestaque);
     const destacar = (id, cor, linha) => {
-      const b = p.blocos.find((x) => x.id === id);
-      if (!b) return;
-      // (todos os pedaços no MESMO sentido: pedaços em sentidos opostos se
-      // anulavam no preenchimento e só parte do bloco ficava pintada — visto na
-      // Bifurcação, 30/11)
-      ctx.beginPath();
-      for (const f of b.formas) {
-        let area = 0;
-        for (let k = 0, j = f.length - 1; k < f.length; j = k++) area += f[j][0] * f[k][1] - f[k][0] * f[j][1];
-        const pts = area < 0 ? [...f].reverse() : f;
-        ctx.moveTo(...pts[0]); for (let k = 1; k < pts.length; k++) ctx.lineTo(...pts[k]); ctx.closePath();
+      if (!porId) {
+        porId = blocosPorIdGuardados.get(p);
+        if (!porId) {
+          // (com id repetido vale o primeiro, como no find de antes)
+          porId = new Map();
+          for (const x of p.blocos) if (!porId.has(x.id)) porId.set(x.id, x);
+          blocosPorIdGuardados.set(p, porId);
+        }
       }
-      ctx.fillStyle = cor; ctx.fill();
-      if (linha) { ctx.strokeStyle = linha; ctx.lineWidth = Math.max(4, 2.5 / cam.zoom); ctx.stroke(); }
+      const b = porId.get(id);
+      if (!b) return;
+      if (recortarBlocos) {
+        const cx = b.caixa;
+        if (cx.x2 < visX1 - folgaDestaque || cx.x1 > visX2 + folgaDestaque || cx.y2 < visY1 - folgaDestaque || cx.y1 > visY2 + folgaDestaque) return;
+      }
+      let caminho = caminhosDoDestaque.get(b);
+      if (!caminho) {
+        caminho = new Path2D();
+        // (todos os pedaços no MESMO sentido: pedaços em sentidos opostos se
+        // anulavam no preenchimento e só parte do bloco ficava pintada — visto na
+        // Bifurcação, 30/11)
+        for (const f of b.formas) {
+          if (!f.length) continue;
+          let area = 0;
+          for (let k = 0, j = f.length - 1; k < f.length; j = k++) area += f[j][0] * f[k][1] - f[k][0] * f[j][1];
+          if (area < 0) {
+            const ult = f.length - 1;
+            caminho.moveTo(f[ult][0], f[ult][1]);
+            for (let k = ult - 1; k >= 0; k--) caminho.lineTo(f[k][0], f[k][1]);
+          } else {
+            caminho.moveTo(f[0][0], f[0][1]);
+            for (let k = 1; k < f.length; k++) caminho.lineTo(f[k][0], f[k][1]);
+          }
+          caminho.closePath();
+        }
+        caminhosDoDestaque.set(b, caminho);
+      }
+      ctx.fillStyle = cor; ctx.fill(caminho);
+      if (linha) { ctx.strokeStyle = linha; ctx.lineWidth = Math.max(4, 2.5 / cam.zoom); ctx.stroke(caminho); }
     };
     for (const id of marcados) destacar(id, "rgba(167, 139, 250, 0.22)", "rgba(196, 181, 253, 0.95)");
     // um bloco dentro do outro: os dois em VERMELHO (é erro: não salva nem testa)
@@ -3288,43 +3395,90 @@ function quadro(agora = performance.now()) {
     }
     // A FAIXA DO VOO de cada canhão (01/12, pedido do usuário: sempre, bem
     // fraca; mais forte no canhão escolhido)
-    for (const c of p.canhoes || []) desenharFaixaDoVoo(ctx, c, marcados.has(c.bloco));
-    for (const c of p.canhoes || []) {
-      const L = c.velocidade * 30 * c.duracao;
-      ctx.strokeStyle = "rgba(251, 191, 36, 0.85)"; ctx.lineWidth = Math.max(4, 2 / cam.zoom); ctx.setLineDash([20 / cam.zoom, 14 / cam.zoom]);
-      ctx.beginPath(); ctx.moveTo(...c.de); ctx.lineTo(c.de[0] + c.dir[0] * L, c.de[1] + c.dir[1] * L); ctx.stroke(); ctx.setLineDash([]);
-      // o canhão (o cano) e o alvo do pouso
-      desenharCanhaoSimples(ctx, c, paleta);
-      // uma bolinha "voando" de mentira, para ver o tiro
-      const f = (segundos / Math.max(0.3, c.duracao)) % 1, hh = (c.altura || 120) * 4 * f * (1 - f);
-      ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
-      ctx.beginPath(); ctx.arc(c.de[0] + c.dir[0] * L * f, c.de[1] + c.dir[1] * L * f - hh * 0.9, 17, 0, Math.PI * 2); ctx.fill();
+    const cans = p.canhoes;
+    if (cans && cans.length) {
+      const folgaCanhao = Math.max(4, 2 / cam.zoom) + 4 / cam.zoom;
+      const dc = dadosDosCanhoes(cans), cc = dc.caixa;
+      const recortarCanhoes = dc.itens.length >= 4 && (visX1 > cc.x1 - folgaCanhao || visX2 < cc.x2 + folgaCanhao || visY1 > cc.y1 - folgaCanhao || visY2 < cc.y2 + folgaCanhao);
+      let canhoesVisiveis = dc.itens;
+      if (recortarCanhoes) {
+        canhoesVisiveis = [];
+        for (const it of dc.itens) {
+          const cx = it.caixa;
+          if (cx.x2 < visX1 - folgaCanhao || cx.x1 > visX2 + folgaCanhao || cx.y2 < visY1 - folgaCanhao || cx.y1 > visY2 + folgaCanhao) continue;
+          canhoesVisiveis.push(it);
+        }
+      }
+      for (const it of canhoesVisiveis) desenharFaixaDoVoo(ctx, it.c, marcados.has(it.c.bloco), it.pol);
+      for (const it of canhoesVisiveis) {
+        const c = it.c, L = c.velocidade * 30 * c.duracao;
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.85)"; ctx.lineWidth = Math.max(4, 2 / cam.zoom); ctx.setLineDash([20 / cam.zoom, 14 / cam.zoom]);
+        ctx.beginPath(); ctx.moveTo(...c.de); ctx.lineTo(c.de[0] + c.dir[0] * L, c.de[1] + c.dir[1] * L); ctx.stroke(); ctx.setLineDash([]);
+        // o canhão (o cano) e o alvo do pouso
+        desenharCanhaoSimples(ctx, c, paleta);
+        // uma bolinha "voando" de mentira, para ver o tiro
+        const f = (segundos / Math.max(0.3, c.duracao)) % 1, hh = (c.altura || 120) * 4 * f * (1 - f);
+        ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
+        ctx.beginPath(); ctx.arc(c.de[0] + c.dir[0] * L * f, c.de[1] + c.dir[1] * L * f - hh * 0.9, 17, 0, Math.PI * 2); ctx.fill();
+      }
     }
     // FUNIL 3D: a bacia, o buraco e o cano por baixo (tracejado)
     for (const f of p.funis || []) desenharFunilSimples(ctx, f, paleta, cam.zoom);
     // CHOQUE NO AR possível entre dois canhões: listras laranja e a etiqueta
     // (só quando um dos dois canhões daquele choque está escolhido — pedido do usuário)
-    for (const q of analise.choques || []) if (marcados.has(q.a.bloco) || marcados.has(q.b.bloco)) desenharChoquePossivel(ctx, q, z);
+    if (marcados.size && analise.choques && analise.choques.length) {
+      const k = 1 / cam.zoom, folgaGosma = 6 * k, folgaEtiqX = 160 * k, folgaEtiqTopo = 50 * k;
+      for (const q of analise.choques) {
+        if (!marcados.has(q.a.bloco) && !marcados.has(q.b.bloco)) continue;
+        const gc = caixaDaGosma(q);
+        const qx1 = Math.min(gc.x1 - folgaGosma, q.centro[0] - folgaEtiqX);
+        const qx2 = Math.max(gc.x2 + folgaGosma, q.centro[0] + folgaEtiqX);
+        const qy1 = gc.y1 - folgaEtiqTopo, qy2 = gc.y2 + folgaGosma;
+        if (qx2 < visX1 || qx1 > visX2 || qy2 < visY1 || qy1 > visY2) continue;
+        desenharChoquePossivel(ctx, q, z);
+      }
+    }
     // ENCAIXE DUPLO no arrasto: o que falta na 2ª conexão (tracejado + medida) ou a reta ajustada
     if (arraste && arraste.tipo === "mover" && arraste.ima) desenharEncaixeDuplo(ctx, arraste.ima);
     if (p.chegada) desenharFaixasDaChegada(ctx, p.chegada, p.chegadaAtras);
     if (p.porteira) { ctx.strokeStyle = "#a78bfa"; ctx.lineWidth = Math.max(12, minimo * 2); ctx.beginPath(); ctx.moveTo(p.porteira[0], p.porteira[1]); ctx.lineTo(p.porteira[2], p.porteira[3]); ctx.stroke(); }
     // As conexões: soltas bem à vista (entrada verde, saída laranja, com a
     // direção); encaixadas, um pontinho
-    const ocupadas = new Set();
-    for (const [a, b, i, j] of analise.ligacoes || []) { ocupadas.add(`${a}:s${i}`); ocupadas.add(`${b}:e${j}`); }
-    const r = 9 / cam.zoom;
-    for (const b of p.blocos) {
-      const todas = [...b.entradas.map((k, j) => [k, `${b.id}:e${j}`, "#6ee7a8"]), ...b.saidas.map((k, i) => [k, `${b.id}:s${i}`, "#fb923c"])];
-      for (const [k, chave, cor] of todas) {
-        if (!k) continue;
-        const [x, y] = k.p;
-        if (ocupadas.has(chave)) { if (chave.includes(":s")) { ctx.fillStyle = "rgba(110, 231, 168, 0.8)"; ctx.beginPath(); ctx.arc(x, y, r * 0.45, 0, Math.PI * 2); ctx.fill(); } continue; }
-        const nx = -Math.sin(k.t), ny = Math.cos(k.t), m = k.W / 2;
-        ctx.strokeStyle = cor; ctx.lineWidth = Math.max(5, 3 / cam.zoom);
-        ctx.beginPath(); ctx.moveTo(x + nx * m, y + ny * m); ctx.lineTo(x - nx * m, y - ny * m); ctx.stroke();
-        ctx.fillStyle = cor;
-        ctx.beginPath(); ctx.moveTo(x + Math.cos(k.t) * r * 2.2, y + Math.sin(k.t) * r * 2.2); ctx.lineTo(x + nx * r, y + ny * r); ctx.lineTo(x - nx * r, y - ny * r); ctx.closePath(); ctx.fill();
+    const ligs = analise.ligacoes;
+    let ocupadas = CONEXOES_VAZIAS;
+    if (ligs && ligs.length) {
+      ocupadas = ocupadasGuardadas.get(ligs);
+      if (!ocupadas) {
+        ocupadas = new Set();
+        for (const [a, b, i, j] of ligs) { ocupadas.add(`${a}:s${i}`); ocupadas.add(`${b}:e${j}`); }
+        ocupadasGuardadas.set(ligs, ocupadas);
+      }
+    }
+    const r = 9 / cam.zoom, lwCon = Math.max(5, 3 / cam.zoom);
+    const folgaPontoCon = r * 0.45 + 4 / cam.zoom, folgaSetaCon = r * 2.2 + 4 / cam.zoom, folgaLinhaCon = lwCon / 2 + 4 / cam.zoom;
+    const recortarConexoes = p.blocos.length >= 24 && (!p.caixa || visX1 > p.caixa.x1 || visX2 < p.caixa.x2 || visY1 > p.caixa.y1 || visY2 < p.caixa.y2);
+    if (recortarConexoes) {
+      for (const b of p.blocos) {
+        for (let j = 0; j < b.entradas.length; j++) {
+          const k = b.entradas[j];
+          if (!k || ocupadas.has(`${b.id}:e${j}`)) continue;
+          const [x, y] = k.p, folga = Math.max(k.W / 2 + folgaLinhaCon, folgaSetaCon);
+          if (x < visX1 - folga || x > visX2 + folga || y < visY1 - folga || y > visY2 + folga) continue;
+          desenharConexao(ctx, k, false, false, r, lwCon);
+        }
+        for (let i = 0; i < b.saidas.length; i++) {
+          const k = b.saidas[i];
+          if (!k) continue;
+          const ocupada = ocupadas.has(`${b.id}:s${i}`), [x, y] = k.p;
+          const folga = ocupada ? folgaPontoCon : Math.max(k.W / 2 + folgaLinhaCon, folgaSetaCon);
+          if (x < visX1 - folga || x > visX2 + folga || y < visY1 - folga || y > visY2 + folga) continue;
+          desenharConexao(ctx, k, true, ocupada, r, lwCon);
+        }
+      }
+    } else {
+      for (const b of p.blocos) {
+        for (let j = 0; j < b.entradas.length; j++) { const k = b.entradas[j]; if (k && !ocupadas.has(`${b.id}:e${j}`)) desenharConexao(ctx, k, false, false, r, lwCon); }
+        for (let i = 0; i < b.saidas.length; i++) { const k = b.saidas[i]; if (k) desenharConexao(ctx, k, true, ocupadas.has(`${b.id}:s${i}`), r, lwCon); }
       }
     }
     if (setas.length) {
