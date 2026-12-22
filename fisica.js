@@ -341,8 +341,29 @@ export function criarMundo(RAPIER, pista, { ajuste = AJUSTE_PADRAO } = {}) {
 // Só o lugar onde nascem muda: a física é a de sempre.
 export function lugaresNoCheckpoint(pista, ponto, quantas = 30) {
   const direcao = direcoesDaPista(pista), passoDaFila = RAIO * 2.4, folga = RAIO + ESPESSURA / 2 + 2;
-  const noChao = (x, y) => (pista.pisos || []).some((q) => dentroDoPoligono(x, y, q));
+  // Só visite cada piso quando o .some chegar nele. Uma inversão exige y1 <= y < y2.
+  const faixas = [];
+  const noChao = (x, y) => (pista.pisos || []).some((q, i) => {
+    if (!faixas[i]) {
+      let y1 = Infinity, y2 = -Infinity;
+      for (let j = 0; j < q.length; j++) {
+        const v = q[j][1];
+        if (typeof v !== "number") return dentroDoPoligono(x, y, q);
+        if (v < y1) y1 = v;
+        if (v > y2) y2 = v;
+      }
+      faixas[i] = { y1, y2 };
+    }
+    const { y1, y2 } = faixas[i];
+    return y >= y1 && y < y2 && dentroDoPoligono(x, y, q);
+  });
+  // Neste eixo, o erro de arredondamento fica abaixo de 1 px mesmo com t nos extremos.
+  const LIM = 2 ** 48, margem = folga + 1;
+  const fora = (p, a, b) => Math.abs(p) <= LIM && (
+    (a < p - margem && b < p - margem && a >= -LIM && b >= -LIM) ||
+    (a > p + margem && b > p + margem && a <= LIM && b <= LIM));
   const longeDasParedes = (x, y) => !(pista.paredes || []).some(([x1, y1, x2, y2]) => {
+    if (fora(x, x1, x2) || fora(y, y1, y2)) return false;
     const dx = x2 - x1, dy = y2 - y1, n = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / n));
     return Math.hypot(x - x1 - t * dx, y - y1 - t * dy) < folga;
   });
