@@ -1067,6 +1067,9 @@ export function montarPista(definicao, { quantas = 1000, lados = true, campo = 0
     const candidatos = [...gradeDosBlocos.buscar(p)].filter((j) => j > i).sort((j, k) => j - k);
     for (const j of candidatos) {
       const b = pista.blocos[j], q = b.caixa;
+      // (ENCONTRO DE PISTAS, 02/12, pedido do usuário: duas peças de pista uma
+      // dentro da outra não são mais erro — as paredes que entraram uma na outra
+      // saem, ver abrirEncontros; com as especiais continua sendo erro)
       if (BLOCOS_DO_ENCONTRO.has(a.tipo) && BLOCOS_DO_ENCONTRO.has(b.tipo)) continue;
       if (p.x2 < q.x1 || q.x2 < p.x1 || p.y2 < q.y1 || q.y2 < p.y1 || ligados.has(`${a.id}-${b.id}`) || ligados.has(`${b.id}-${a.id}`)) continue;
       // (pedido do usuário, 28/11: bloco dentro de outro é ERRO — não corre nem
