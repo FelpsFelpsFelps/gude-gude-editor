@@ -2902,6 +2902,9 @@ function caminhosDaMiniatura(p) {
   let c = caminhosDasMiniaturas.get(pisos);
   if (c && c.paredes === p.paredes) return c;
   const chao = new Path2D();
+  // (09/12: todos os pisos no MESMO sentido, como no desenho grande — pistas
+  // POR DENTRO de outras: dois pisos de sentidos opostos se anulavam no
+  // preenchimento e a thumbnail ficava com buracos/faixas sem chão)
   for (const piso of pisos) {
     const q = areaDoPiso(piso) < 0 ? [...piso].reverse() : piso;
     chao.moveTo(...q[0]); for (let i = 1; i < q.length; i++) chao.lineTo(...q[i]); chao.closePath();
