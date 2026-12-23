@@ -570,7 +570,8 @@ window.addEventListener("keydown", (e) => {
   // (Espaço: antes da largada = LARGAR; depois = pausar — pedido do usuário, 30/11)
   if (e.key === " ") {
     e.preventDefault(); if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
-    if (teste.sim && !teste.sim.largou && !$("teste-largar").disabled) $("teste-largar").click(); else pausarTeste();
+    if (teste.sim && !teste.sim.largou && !$("teste-largar").disabled) $("teste-largar").click();
+    else if (teste.sim || !teste.motor) pausarTeste();   // (com o Worker remontando a pista, não pausa a próxima corrida)
   }
   else if (e.key === "c" || e.key === "C") lentaNoTeste();
   else if (e.key === "Tab") { e.preventDefault(); $("controles").hidden = !$("controles").hidden; }
