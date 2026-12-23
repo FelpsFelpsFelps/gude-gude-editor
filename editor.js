@@ -328,6 +328,7 @@ $("ed-destravar").addEventListener("click", () => {
 function sairDaConstrucao() {
   fecharTemas();
   if (mudou() && !confirmar($("ed-sair"), EXTERNO ? "Sair sem gerar o código?" : "Sair sem salvar?")) return;
+  voosAnteriores.clear();
   rascunho = null;
   mostrarLista();
   buscarLista();
