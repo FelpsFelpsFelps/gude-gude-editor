@@ -330,7 +330,7 @@ function sairDaConstrucao() {
   fecharTemas();
   if (mudou() && !confirmar($("ed-sair"), EXTERNO ? "Sair sem gerar o código?" : "Sair sem salvar?")) return;
   rascunho = null;
-  montagemCompleta = null;   // (não segura a última pista montada na lista)
+  montagemCompleta = null;   // (abrir uma pista monta de novo)
   mostrarLista();
   buscarLista();
 }
