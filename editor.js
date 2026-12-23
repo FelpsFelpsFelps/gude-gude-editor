@@ -489,12 +489,11 @@ function testar() {
   $("editor").hidden = true;
   fecharTemas();
   const copia = JSON.parse(JSON.stringify({ nome: rascunho.nome, tema: rascunho.tema, modo: "cima", blocos: rascunho.blocos, jogo: rascunho.jogo, checkpoints: checkpointsNoMundo() }));
-  const erro = aoTestar(copia, (falha) => {
+  const erro = aoTestar(copia, () => {
     $("editor").hidden = false;
     ajustarTela();
     requestAnimationFrame(quadro);
-    if (falha) recado(`Para testar: ${falha}`, "erro");
-    else recado("Voltou do teste.", "ok");
+    recado("Voltou do teste.", "ok");
   }, montagemCompleta);
   // (recusou na hora: o próximo quadro do editor já estava marcado — pedir outro deixava dois ciclos)
   if (erro) { $("editor").hidden = false; recado(`Para testar: ${erro}`, "erro"); }
