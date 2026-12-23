@@ -323,8 +323,8 @@ function prepararPista(pista) {
     grade, gradeDosPisos, gradeDosTurbos, celulas: montarCelulas({ pista, grade, gradeDosPisos }),
     gradeDasParedes: montarGradeDasParedes(pista.paredes), faixaDaRampa: RAMPA.faixa,
     pontasDasParedes: pontasDasParedes(pista.paredes),
-    narizes: (pista.zonas || []).filter((z) => z.nariz).map((z) => z.nariz.p),
-    // 1/−1 = rampa só desse lado, 0 = dos dois, 2 = nenhum
+    narizes: (pista.zonas || []).filter((z) => z.nariz).map((z) => z.nariz.p),   // (as pontas dos narizes das Divisões: sem pulo nelas)
+    // de que lado de cada parede fica a rampa (blocos.js, ladosDasParedes): 1/−1 = só desse lado, 0 = dos dois, 2 = nenhum
     ladoDasParedes: Int8Array.from(pista.ladoDasParedes || pista.paredes.map(() => 0)),
     paredes, postes, porteira, bumpers, caixas, rotores, paredeDaRoleta,
     canhoes: pista.canhoes || [], funis, temPinosNoFunil: funis.some((f) => f.pinos && f.pinos.length),
