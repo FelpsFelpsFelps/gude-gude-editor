@@ -381,7 +381,8 @@ $("teste-largar").addEventListener("click", () => {
 async function largarNoWorker(motor) {
   // A largada entra depois do quadro que já começou.
   try {
-    if (teste.quadroPendente) await teste.quadroPendente;
+    // (se ele falhar, o quadroNoWorker avisa; a largada vale mesmo assim)
+    if (teste.quadroPendente) await teste.quadroPendente.catch(() => {});
     if (teste.motor === motor) await motor.largar();
     else if (teste.sim === motor.sim && !teste.motor) largar(teste.sim);
   } catch (e) {
