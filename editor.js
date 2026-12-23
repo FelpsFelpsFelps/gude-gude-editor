@@ -83,7 +83,7 @@ let rascunho = null;            // {id, nome, tema, blocos} (+ comunidade, autor
 let travada = false;
 let salvoComo = "";
 let analise = null;             // montarPista(rascunho)
-let montagemCompleta = null;    // {chave, analise}, sem os avisos de choque do editor
+let montagemCompleta = null;    // {chave, analise, outra}, sem os avisos de choque do editor (outra: a penúltima)
 let marcados = new Set();       // ids dos blocos escolhidos
 let copiados = null;
 let proximoId = 1;
@@ -485,6 +485,7 @@ function testar() {
   // (sem o Final também dá: o teste de um pedaço, a partir do checkpoint — 01/12)
   const outroErro = analise.erros.find((e) => !e.semFinal);
   if (!podeTestar(analise)) { recado(`Para testar: ${outroErro ? outroErro.texto : "a pista tem um problema."}`, "erro"); return; }
+  montagemCompleta.outra = null;   // (a corrida pode guardar dados da física junto da pista: só a de agora fica)
   arraste = null;
   $("editor").hidden = true;
   fecharTemas();
@@ -646,13 +647,19 @@ function reanalisar() {
   // (03/12) Sem mudanças, Testar evita duas remontagens.
   // Os avisos do editor continuam sendo refeitos aqui.
   const chave = chaveDaMontagem(rascunho);
-  const reaproveitou = chave !== null && montagemCompleta?.chave === chave;
-  if (!reaproveitou) montagemCompleta = { chave, analise: montarPista(rascunho, { quantas: 1000, campo: TAMANHO_DO_CAMPO }) };
+  // (a penúltima também fica: desfazer e refazer logo depois de uma edição só trocam as duas)
+  const ultima = montagemCompleta, outra = ultima?.outra;
+  const pronta = chave === null ? null : ultima?.chave === chave ? ultima : outra?.chave === chave ? outra : null;
+  if (!pronta || pronta !== ultima) {
+    montagemCompleta = pronta ?? { chave, analise: montarPista(rascunho, { quantas: 1000, campo: TAMANHO_DO_CAMPO }) };
+    if (ultima) ultima.outra = null;
+    montagemCompleta.outra = ultima;
+  }
   const montada = montagemCompleta.analise;
   // (a lista na pista lida e no Testar é a original, sem os avisos do editor)
   analise = { ...montada, avisos: [...montada.avisos] };
   // (o tempo guardado é o da primeira conta, ainda fria: o próximo arraste mede de novo)
-  msDosEncontros = reaproveitou ? 0 : analise.pista.msDosEncontros || 0;
+  msDosEncontros = pronta ? 0 : analise.pista.msDosEncontros || 0;
   conferirCampo(analise);
   avisarChoquesNoAr(analise);
   prepararSetas();
