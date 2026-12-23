@@ -330,7 +330,7 @@ function sairDaConstrucao() {
   fecharTemas();
   if (mudou() && !confirmar($("ed-sair"), EXTERNO ? "Sair sem gerar o código?" : "Sair sem salvar?")) return;
   rascunho = null;
-  montagemCompleta = null;   // (abrir uma pista monta de novo)
+  montagemCompleta = null;   // (abrir pela lista monta de novo)
   mostrarLista();
   buscarLista();
 }
@@ -646,11 +646,13 @@ function reanalisar() {
   // (03/12) Sem mudanças, Testar evita duas remontagens.
   // Os avisos do editor continuam sendo refeitos aqui.
   const chave = chaveDaMontagem(rascunho);
-  if (chave === null || montagemCompleta?.chave !== chave) montagemCompleta = { chave, analise: montarPista(rascunho, { quantas: 1000, campo: TAMANHO_DO_CAMPO }) };
+  const reaproveitou = chave !== null && montagemCompleta?.chave === chave;
+  if (!reaproveitou) montagemCompleta = { chave, analise: montarPista(rascunho, { quantas: 1000, campo: TAMANHO_DO_CAMPO }) };
   const montada = montagemCompleta.analise;
   // (a lista na pista lida e no Testar é a original, sem os avisos do editor)
   analise = { ...montada, avisos: [...montada.avisos] };
-  msDosEncontros = analise.pista.msDosEncontros || 0;
+  // (o tempo guardado é o da primeira conta, ainda fria: o próximo arraste mede de novo)
+  msDosEncontros = reaproveitou ? 0 : analise.pista.msDosEncontros || 0;
   conferirCampo(analise);
   avisarChoquesNoAr(analise);
   prepararSetas();
