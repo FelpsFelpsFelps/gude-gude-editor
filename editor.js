@@ -25,7 +25,7 @@
 //  - Pista nova começa VAZIA (28/11); blocos novos vêm com o giro padrão (30°).
 // As pistas ficam no PROGRAMA (pistas_personalizadas.json, com modo "cima").
 
-import { BLOCOS, GRUPOS, degrauDe, quantosDegraus, valorDoDegrau, TEMA_DE_CIMA, blocoNovo, chaveDaMontagem, conexoesDoBloco, dentroDoPoligono, emSequencia, encadear, encaixar,
+import { BLOCOS, GRUPOS, degrauDe, quantosDegraus, valorDoDegrau, TEMA_DE_CIMA, blocoNovo, chaveDaMontagem, comNomeETema, conexoesDoBloco, dentroDoPoligono, emSequencia, encadear, encaixar,
          TAMANHO_DO_CAMPO, contornoDaPorta, contornoDaSaidaDePortal, geometriaDoBloco, montarPista, normalizarGiro, parametrosDoBloco, podeTestar, transformacao } from "./blocos.js";
 import { COR_DO_PORTAL, desenharBandeira, desenharBotoesEPortasSimples, desenharCanhaoDeCima, desenharFaixasDaChegada, desenharFunilSimples, desenharPistaPequena, desenharPortaisSimples, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
 import { TEMAS } from "./temas.js";
@@ -655,7 +655,7 @@ function reanalisar() {
     if (ultima) ultima.outra = null;
     montagemCompleta.outra = ultima;
   }
-  const montada = montagemCompleta.analise;
+  const montada = montagemCompleta.analise = comNomeETema(montagemCompleta.analise, rascunho);
   // (a lista na pista lida e no Testar é a original, sem os avisos do editor)
   analise = { ...montada, avisos: [...montada.avisos] };
   // (o tempo guardado é o da primeira conta, ainda fria: o próximo arraste mede de novo)
