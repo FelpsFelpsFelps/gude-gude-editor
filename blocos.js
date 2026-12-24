@@ -769,6 +769,26 @@ export const encaixarSaida = (b, k, quantas) => encaixar(b, "saida", 0, k, quant
 export const conectados = (a, b) => !!a && !!b && Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1]) < 1.5 &&
   Math.abs(normalizarGiro(((a.t - b.t) * 180) / Math.PI)) < 1.5;
 
+// Só reaproveita a montagem completa quando versão e ordem dos blocos são
+// iguais. Nome e tema não mudam a geometria (ver comNomeETema). Checkpoints são do Testar.
+export function chaveDaMontagem({ jogo, blocos }) {
+  let exata = true;
+  const chave = JSON.stringify([jogo ?? null, blocos], (_, v) => {
+    if (typeof v === "number" && (!Number.isFinite(v) || Object.is(v, -0))) exata = false;
+    if (typeof v === "undefined" || typeof v === "function" || typeof v === "symbol" || typeof v === "bigint") {
+      exata = false;
+      return null;
+    }
+    return v;
+  });
+  return exata ? chave : null;
+}
+// A montagem guardada, com o nome e o tema de agora (os mesmos padrões de montarPista)
+export function comNomeETema(analise, definicao) {
+  const nome = definicao.nome || "Pista", tema = definicao.tema || TEMA_DE_CIMA, { pista } = analise;
+  return pista.nome === nome && pista.tema === tema ? analise : { ...analise, pista: { ...pista, nome, tema } };
+}
+
 // Pista em SEQUÊNCIA (sem giro: as oficiais e as salvas antes da montagem
 // livre): cada bloco encaixado no fim do anterior, como era
 export function encadear(blocos, quantas = 1000) {
