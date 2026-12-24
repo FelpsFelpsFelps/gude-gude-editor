@@ -2520,7 +2520,10 @@ function comecarArrasteDaBiblioteca(tipo, e, extra = {}) {
     // o mouse fica no meio do bloco (com o giro padrão, até o ímã encaixar)
     novo.params.giro = GIRO_DO_EDITOR;
     centralizar(novo, wx, wy);
-    reanalisarRapido();
+    // (o ímã e o alinhamento só leem as peças PARADAS, que a análise de antes já tem.
+    // Monta aqui só se outro dedo mexeu nelas, ou na vez de refazer o CHOQUE NO AR
+    // do Canhão puxado: essa conta sai do lugar dele antes do ímã)
+    if (montagemPendente || (tipo === "canhao" && performance.now() - choquesDoArrasto.quando >= 120)) reanalisarRapido();
     const ima = def.solto ? null : imaPara(new Set([novo.id]));
     if (ima) {
       const [px, py] = ima.de, a = ima.giro, co = Math.cos(a), si = Math.sin(a), rx = novo.x - px, ry = novo.y - py;
