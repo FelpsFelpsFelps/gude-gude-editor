@@ -716,6 +716,8 @@ function preparar(d) {
   d.caixaDaPlataforma = { x1: pista.caixa.x1 - folga, y1: pista.caixa.y1 - folga, x2: pista.caixa.x2 + folga, y2: pista.caixa.y2 + folga };
   d.ladrilhos = new Map();
   d.atlas = null;
+  d.atlasPorZoom = new Map();
+  d.skinsDoAtlas = null;
   // O topo de um pino (feito uma vez por tamanho)
   d.topos = new Map();
 }
@@ -813,7 +815,7 @@ export function liberarDesenho(d) {
   if (!d || d.liberado) return;
   d.liberado = true;
   const zerar = (c) => { if (c && c.width !== undefined) { c.width = 0; c.height = 0; } };
-  for (const m of [d.ladrilhos, d.ladrilhosFixos]) if (m) { for (const t of m.values()) zerar(t.canvas); m.clear(); }
+  for (const m of [d.ladrilhos, d.ladrilhosFixos, d.atlasPorZoom]) if (m) { for (const t of m.values()) zerar(t.canvas); m.clear(); }
   for (const l of [d.telasLivres, d.telasSaindo]) if (l) { for (const c of l) zerar(c); l.length = 0; }
   for (const camada of [d.sombraDaPlataforma, d.sombrasDoPiso, d.sombraDeContato, d.atlas]) if (camada) zerar(camada.canvas);
   if (d.fotos) { for (const f of d.fotos.values()) zerar(f && f.canvas); d.fotos.clear(); }
@@ -2152,21 +2154,47 @@ function desenharLadrilhos(d, ctx, z, dpr, vis) {
 // bolinha a cada quadro: 1 cópia por bolinha em vez de 3 e sem save/restore.
 // Refeito quando o tamanho na tela muda ou uma imagem de skin chega. Muito
 // de perto (bolinha com mais de 48 px), volta ao jeito direto.
-const GIROS = 128;
+const GIROS = 128, SKINS_DO_ATLAS = [1, 2, 3, 4, 5], LIMITE_DE_ATLAS = 2;
+function descartarAtlas(guardados, z) {
+  const { canvas } = guardados.get(z);
+  guardados.delete(z);
+  canvas.width = 0; canvas.height = 0;
+}
+// Depois da restauração, até o mesmo adesivo pode ter sido repintado.
+// Uma geração invalida os atlas sem prender os desenhos aos adesivos.
+let geracaoDosAtlas = 0;
+function esquecerAtlas() { geracaoDosAtlas++; }
 function atlasDasBolinhas(d, z) {
   const s = Math.ceil(RAIO * 2 * z) + 2;
   if (s > 48) return null;
   const chave = `${s}|${Object.keys(adesivosDeImagem).sort().join(",")}`;
+  if (d.geracaoDoAtlas !== geracaoDosAtlas) {
+    for (const zoom of d.atlasPorZoom.keys()) descartarAtlas(d.atlasPorZoom, zoom);
+    d.atlas = null;
+    d.geracaoDoAtlas = geracaoDosAtlas;
+  }
   if (d.atlas && d.atlas.chave === chave) return d.atlas;
-  const colunas = 16, linhas = GIROS / colunas, skins = [1, 2, 3, 4, 5], r = RAIO * z;
+  // (02/12) Se volta ao zoom anterior, usa o mesmo atlas. O tamanho
+  // arredondado só vale para o atlas ativo: a imagem e a posição usam o z exato.
+  const adesivos = SKINS_DO_ATLAS.map(adesivoDaSkin), guardados = d.atlasPorZoom;
+  if (!d.skinsDoAtlas || adesivos.some((a, i) => a !== d.skinsDoAtlas[i])) {
+    for (const zoom of guardados.keys()) descartarAtlas(guardados, zoom);
+  }
+  d.skinsDoAtlas = adesivos;
+  const pronto = guardados.get(z);
+  if (pronto && pronto.chave === chave) {
+    guardados.delete(z); guardados.set(z, pronto);
+    return d.atlas = pronto;
+  }
+  const colunas = 16, linhas = GIROS / colunas, r = RAIO * z;
   const c = document.createElement("canvas");
-  c.width = colunas * s; c.height = linhas * s * skins.length;
+  for (const fonte of [...adesivos, luzDaBolinha, c]) fonte.addEventListener("contextrestored", esquecerAtlas);
+  c.width = colunas * s; c.height = linhas * s * adesivos.length;
   const g = c.getContext("2d");
   g.imageSmoothingQuality = "high";
   const linha = {};
-  skins.forEach((skin, n) => {
-    linha[skin] = n;
-    const adesivo = adesivoDaSkin(skin);
+  adesivos.forEach((adesivo, n) => {
+    linha[SKINS_DO_ATLAS[n]] = n;
     for (let f = 0; f < GIROS; f++) {
       const cx = (f % colunas) * s + s / 2, cy = (n * linhas + Math.floor(f / colunas)) * s + s / 2;
       g.setTransform(1, 0, 0, 1, cx, cy); g.rotate((f / GIROS) * Math.PI * 2);
@@ -2176,6 +2204,9 @@ function atlasDasBolinhas(d, z) {
     }
   });
   d.atlas = { chave, canvas: c, s, colunas, linhas, linha, lado: s / z, meio: s / z / 2 };
+  if (pronto) descartarAtlas(guardados, z);
+  guardados.set(z, d.atlas);
+  if (guardados.size > LIMITE_DE_ATLAS) descartarAtlas(guardados, guardados.keys().next().value);
   return d.atlas;
 }
 // TURBO: o mesmo visual do turbo da corrida original (desenharTurbos de
@@ -3043,6 +3074,7 @@ export function esquecerDesenhosProntos() {
   TEXTURAS_DO_PISO.clear(); TEXTURAS_DO_TEMA.clear(); TEXTURAS_DO_CENARIO.clear();
   for (const tela of MINIATURAS.values()) { tela.width = 0; tela.height = 0; }
   MINIATURAS.clear(); pixelsDasMiniaturas = 0;
+  esquecerAtlas();
 }
 let canhoesNaTela = 0;   // (quantos canhões estão perto da tela neste quadro; ver superAmostrar)
 // (01/12: o usuário não viu diferença nenhuma — o 2× desligou SEMPRE; para religar
