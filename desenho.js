@@ -574,21 +574,23 @@ function texturaDoCenario(tipo) {
 // Só os padrões pertencem ao canvas da tela.
 const TEXTURAS_DO_PISO = new Map(), TEXTURAS_DO_TEMA = new Map(), TEXTURAS_DO_CENARIO = new Map();
 const LIMITE_DE_TEMAS = 2;
+// A tela que a placa perde volta vazia: esquece as guardadas, e o próximo desenho refaz.
+function vigiarTextura(mapa, c) { if (c) c.addEventListener("contextrestored", () => mapa.clear()); return c; }
 function prepararTexturas(d, v) {
-  if (!TEXTURAS_DO_PISO.has(v.chao)) TEXTURAS_DO_PISO.set(v.chao, textura(v.chao));
+  if (!TEXTURAS_DO_PISO.has(v.chao)) TEXTURAS_DO_PISO.set(v.chao, vigiarTextura(TEXTURAS_DO_PISO, textura(v.chao)));
   d.texturaDoChao = TEXTURAS_DO_PISO.get(v.chao);
   if (d.arte.chao) {
     d.texturaDoCenario = d.arte.chao;
     d.manchasDoChao = null;
     return;
   }
-  const doTema = TEXTURAS_DO_TEMA.get(v.tema) || { base: texturaDoChaoDoTema(v.tema), manchas: manchasDoChaoDoTema(v.tema) };
+  const doTema = TEXTURAS_DO_TEMA.get(v.tema) || { base: vigiarTextura(TEXTURAS_DO_TEMA, texturaDoChaoDoTema(v.tema)), manchas: vigiarTextura(TEXTURAS_DO_TEMA, manchasDoChaoDoTema(v.tema)) };
   // Ficam só os dois últimos temas usados. O que sai não é zerado: um desenho
   // aberto ainda pode usar a textura, e ela vai embora junto com ele.
   TEXTURAS_DO_TEMA.delete(v.tema); TEXTURAS_DO_TEMA.set(v.tema, doTema);
   if (TEXTURAS_DO_TEMA.size > LIMITE_DE_TEMAS) TEXTURAS_DO_TEMA.delete(TEXTURAS_DO_TEMA.keys().next().value);
   const { base, manchas } = doTema;
-  if (!base && !TEXTURAS_DO_CENARIO.has(v.cenario)) TEXTURAS_DO_CENARIO.set(v.cenario, texturaDoCenario(v.cenario));
+  if (!base && !TEXTURAS_DO_CENARIO.has(v.cenario)) TEXTURAS_DO_CENARIO.set(v.cenario, vigiarTextura(TEXTURAS_DO_CENARIO, texturaDoCenario(v.cenario)));
   d.texturaDoCenario = base || TEXTURAS_DO_CENARIO.get(v.cenario);
   d.manchasDoChao = manchas;
 }
@@ -2179,6 +2181,7 @@ function atlasDasBolinhas(d, z) {
   const adesivos = SKINS_DO_ATLAS.map(adesivoDaSkin), guardados = d.atlasPorZoom;
   if (!d.skinsDoAtlas || adesivos.some((a, i) => a !== d.skinsDoAtlas[i])) {
     for (const zoom of guardados.keys()) descartarAtlas(guardados, zoom);
+    d.atlas = null;
   }
   d.skinsDoAtlas = adesivos;
   const pronto = guardados.get(z);
@@ -2876,13 +2879,13 @@ let proximaMiniatura = 0, pixelsDasMiniaturas = 0;
 export function desenharPistaPequena(g, p, w, h, margem, definicao = null) {
   // Nas pistas pequenas, desenhar direto custa menos que copiar o primeiro quadro.
   if (definicao === null || p.paredes.length < MINIMO_DE_SEGMENTOS_PARA_CACHE ||
-      g.canvas.width !== w || g.canvas.height !== h || w * h > LIMITE_DE_PIXELS_DAS_MINIATURAS) {
+      g.canvas.width !== w || g.canvas.height !== h || !(w * h) || w * h > LIMITE_DE_PIXELS_DAS_MINIATURAS) {
     return pintarPistaPequena(g, p, w, h, margem);
   }
   let id = definicao;
   if (typeof definicao === "object") {
     if (!IDS_DAS_MINIATURAS.has(definicao)) IDS_DAS_MINIATURAS.set(definicao, ++proximaMiniatura);
-    id = IDS_DAS_MINIATURAS.get(definicao);
+    id = [IDS_DAS_MINIATURAS.get(definicao)];   // (lista: não se confunde com quem passar um número)
   }
   // A mesma definição pode ter outra caixa conforme o número de bolinhas na largada.
   const { x1, y1, x2, y2 } = p.caixa;
