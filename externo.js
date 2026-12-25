@@ -697,6 +697,7 @@ async function continuarBatalhaNaPagina(sim, motor, passos) {
   motor.fechar(true);
   teste.motor = null;
   teste.batalhaLocal = true;
+  delete sim.choques; delete sim.mortes;   // (podem ter vindo do passo adiantado; os que já valiam estão em local)
   Object.assign(sim, local);
   if (teste.desenho) teste.desenho.simDosChoques = null;   // (as bolinhas agora são outros objetos)
 }
