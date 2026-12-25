@@ -1363,32 +1363,34 @@ export const PAS_RAPIDAS = { ligado: true, fracao: 0.5 };
 // DESEMPENHO (24/12): em vez de testar cada bolinha contra todas as roletas,
 // cada roleta só olha as bolinhas das casas em volta dela (`casasDasRoletas`),
 // na mesma ordem de antes. Quem é empurrada entra nas roletas do lugar novo.
+// Roleta devagar demais para a varredura fica de fora. Com menos de 4 rápidas
+// as casas não compensam: cada uma olha todas as bolinhas, como antes.
 const CASA_DAS_ROLETAS = 512;
 function casasDasRoletas(rotores) {
-  const L = CASA_DAS_ROLETAS, faixas = rotores.map((r) => { const d = r.braco + RAIO + 1; return [r.centro[0] - d, r.centro[1] - d, r.centro[0] + d, r.centro[1] + d]; });
-  const x1 = Math.min(...faixas.map((f) => f[0])), y1 = Math.min(...faixas.map((f) => f[1]));
-  const nx = Math.floor((Math.max(...faixas.map((f) => f[2])) - x1) / L) + 1, ny = Math.floor((Math.max(...faixas.map((f) => f[3])) - y1) / L) + 1;
-  const casas = new Map();
-  faixas.forEach((f, q) => {
-    for (let j = Math.floor((f[1] - y1) / L); j <= Math.floor((f[3] - y1) / L); j++) for (let i = Math.floor((f[0] - x1) / L); i <= Math.floor((f[2] - x1) / L); i++) {
-      const k = j * nx + i, casa = casas.get(k);
+  const L = CASA_DAS_ROLETAS, casas = new Map(), todas = [];
+  const rapidas = rotores.map((r, q) => q).filter((q) => { const r = rotores[q]; return (r.braco + RAIO) * Math.abs(r.omega) * PASSO * 1.01 > RAIO * PAS_RAPIDAS.fracao; });
+  if (rapidas.length < 4) return { casas: null, todas, perto: rotores.map(() => todas) };
+  for (const q of rapidas) {
+    const r = rotores[q], d = r.braco + RAIO + 1, [x, y] = r.centro;
+    for (let i = Math.floor((x - d) / L); i <= Math.floor((x + d) / L); i++) for (let j = Math.floor((y - d) / L); j <= Math.floor((y + d) / L); j++) {
+      const k = casaDe(i, j), casa = casas.get(k);
       if (casa) casa.push(q); else casas.set(k, [q]);
     }
-  });
-  return { x1, y1, nx, ny, casas, perto: rotores.map(() => []) };
+  }
+  return { casas, todas, perto: rotores.map(() => []) };
 }
-function roletasEm(c, x, y) {
-  const i = Math.floor((x - c.x1) / CASA_DAS_ROLETAS), j = Math.floor((y - c.y1) / CASA_DAS_ROLETAS);
-  return i >= 0 && j >= 0 && i < c.nx && j < c.ny ? c.casas.get(j * c.nx + i) : undefined;
-}
+function casaDe(i, j) { return i * 1048576 + j; }
+function roletasEm(c, x, y) { return c.casas?.get(casaDe(Math.floor(x / CASA_DAS_ROLETAS), Math.floor(y / CASA_DAS_ROLETAS))) ?? SEM_ROLETAS; }
+const SEM_ROLETAS = [];
 function separarPorRoleta(sim, pos) {
   const c = sim.casasDasRoletas ??= casasDasRoletas(sim.rotores), bs = sim.bolinhas;
+  c.todas.length = 0;
   for (const l of c.perto) l.length = 0;
   for (let n = 0; n < bs.length; n++) {
     const b = bs[n];
     if (!b.viva || b.voo || b.tubo || !b.corpo) continue;
-    const quais = roletasEm(c, pos[2 * n] * ESCALA, pos[2 * n + 1] * ESCALA);
-    if (quais) for (const q of quais) c.perto[q].push(n);
+    if (!c.casas) c.todas.push(n);
+    else for (const q of roletasEm(c, pos[2 * n] * ESCALA, pos[2 * n + 1] * ESCALA)) if (!sim.rotores[q].caiu) c.perto[q].push(n);
   }
   return c;
 }
@@ -1420,7 +1422,7 @@ function varrerPasRapidas(sim, leitura) {
       const a2 = alfa + s * desloca, ca = Math.cos(a2), sa = Math.sin(a2), nx = m(cx + ca * dist), ny = m(cy + sa * dist);
       b.corpo.setTranslation({ x: nx, y: ny }, true);
       pos[2 * n] = Math.fround(nx); pos[2 * n + 1] = Math.fround(ny);
-      for (const outra of roletasEm(casas, pos[2 * n] * ESCALA, pos[2 * n + 1] * ESCALA) || []) {
+      for (const outra of roletasEm(casas, pos[2 * n] * ESCALA, pos[2 * n + 1] * ESCALA)) {
         const lista = casas.perto[outra];
         if (outra > q && !lista.includes(n)) { const k = lista.findIndex((o) => o > n); lista.splice(k < 0 ? lista.length : k, 0, n); }
       }
