@@ -328,9 +328,9 @@ function iniciarCelulas(sim) {
       }
     }
   }
-  const c = { x1, y1, nx, ny, dx, dy, colunas, blocos, valores, vazio };
+  const c = { x1, y1, nx, ny, dx, dy, colunas, blocos, valores, vazio, feitas: null };
   // A corrida pode andar com a grade pela metade: célula em 0 ainda não foi
-  // confirmada e faz a conta exata.
+  // confirmada e faz a conta exata (ou é confirmada quando uma bolinha chega).
   function* etapas() {
     for (const [by, linha] of linhas) for (let n = 0; n < LADO_DO_BLOCO; n++) { preencherLinha(by, linha, n); yield; }
   }
@@ -340,6 +340,7 @@ function iniciarCelulas(sim) {
     // (se der erro no meio, a próxima tentativa refaz do começo: a fila de um gerador que falhou parece pronta)
     try { while (!fila.next().done) if (pausar && pausar()) return false; }
     catch (e) { fila = null; throw e; }
+    c.feitas = null;   // (tudo pronto: ninguém mais precisa confirmar)
     return true;
   }
   return { celulas: c, completar };
@@ -363,11 +364,25 @@ function refazerCelulas(sim) {
 // os demais guardam o índice da zona + 1 (zero se ela não foi confirmada).
 // Fora da caixa dá 0. Dentro, sem bloco guardado, dá c.vazio (1 numa
 // pista sem piso marcado, 0 nas outras).
-function celula(c, x, y) {
+// Com a grade adiada, a primeira bolinha que chega numa célula ainda não feita
+// guarda nela a resposta que o preenchimento daria. Perto da borda a resposta é 0
+// (conta exata): c.feitas evita classificar a mesma célula outra vez.
+let porConfirmarNoPasso = 0;
+function confirmarCelula(sim, c, k, i, j) {
+  const valor = refazerCelula(sim, c, i, j);
+  c.valores[k] = valor;
+  c.feitas[k] = 1;
+  return valor;
+}
+function celula(c, x, y, sim) {
   const i = Math.floor((x - c.x1) / LADO), j = Math.floor((y - c.y1) / LADO);
   if (!(i >= 0 && j >= 0 && i < c.nx && j < c.ny)) return 0;
   const k = indiceDaCelula(c, i, j);
-  return k < 0 ? c.vazio : c.valores[k];
+  if (k < 0) return c.vazio;
+  const v = c.valores[k];
+  if (v || !porConfirmarNoPasso || !c.feitas || c.feitas[k] || !sim) return v;
+  porConfirmarNoPasso--;
+  return confirmarCelula(sim, c, k, i, j);
 }
 // (12/12) A classificação depois da queda tem que mudar junto com a de
 // montarCelulas, pra dar a mesma resposta.
@@ -481,6 +496,7 @@ function prepararPista(pista, adiarCelulas = false) {
   const entradaDasCelulas = { pista, grade, gradeDosPisos };
   const montagem = adiarCelulas ? iniciarCelulas(entradaDasCelulas) : null;
   const celulas = adiarCelulas ? montagem?.celulas ?? null : montarCelulas(entradaDasCelulas);
+  if (montagem) celulas.feitas = new Uint8Array(celulas.valores.length);
   dados.preparo = {
     grade, gradeDosPisos, gradeDosTurbos, celulas, completarCelulas: montagem?.completar ?? null,
     gradeDasParedes: montarGradeDasParedes(pista.paredes), faixaDaRampa: RAMPA.faixa,
@@ -1182,6 +1198,7 @@ export function passo(sim) {
   const leitura = sim.leituraDoPasso ??= { x: 0, y: 0 };
   if (!sim.pecasPertoProntas) prepararPecasPerto(sim);
   if (sim.celulasPorRefazer) refazerCelulas(sim);
+  porConfirmarNoPasso = sim.celulas?.feitas ? CELULAS_POR_PASSO : 0;
   if (DESLIGAR_PECAS_LONGE && sim.passos % PASSOS_DAS_PECAS === 0) ligarPecasPerto(sim);
   if (sim.funis.length && (FUNIL_3D.freioNoChoque > 0 || FUNIL_3D.choquePerdeGiro)) marcarEncostadasNoFunil(sim);
   for (const r of sim.rotores) { if (r.caiu) continue; r.anterior = r.angulo; r.angulo = r.omega * (sim.passos + 1) * PASSO; r.corpo.setNextKinematicRotation(r.angulo); }
@@ -1211,7 +1228,7 @@ export function passo(sim) {
         if (dentroDoPoligono(b.x, b.y, t.poligono)) { const kt = t.forca * b.massa * PASSO; b.corpo.applyImpulse({ x: t.dir[0] * kt, y: t.dir[1] * kt }, true); v0 = null; break; }
       }
     }
-    const zi = sim.celulas ? (celula(sim.celulas, b.x, b.y) >>> 1) - 1 : -1;
+    const zi = sim.celulas ? (celula(sim.celulas, b.x, b.y, sim) >>> 1) - 1 : -1;
     const d = zi >= 0 ? direcaoDaZona(pista.zonas[zi], b.x, b.y) : direcaoNoPonto(sim, b.x, b.y);
     if (!d) continue;
     if (ESCORREGAR_NO_PINO.ligado && b.parada >= ESCORREGAR_NO_PINO.espera && sim.largou) { escorregarNoPino(sim, b, d); v0 = null; }
@@ -1516,7 +1533,7 @@ export function passo(sim) {
     }
     // Passou da beirada: cai (sai da corrida). A queda fica anotada para o
     // desenho (de onde caiu e com que velocidade, em px/s)
-    const noPiso = sim.celulas && (celula(sim.celulas, b.x, b.y) & 1);
+    const noPiso = sim.celulas && (celula(sim.celulas, b.x, b.y, sim) & 1);
     if (!noPiso && !emCimaDoPiso(sim, b.x, b.y)) {
       sim.quedas.push({ id: b.id, x: b.x, y: b.y, ax: b.ax, ay: b.ay, vx: v.x * ESCALA, vy: v.y * ESCALA, passo: sim.passos });
       b.caiu = true;

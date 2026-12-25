@@ -278,8 +278,8 @@ async function recomecar(manterCamera = false) {
   teste.enquadrar = false;
 }
 // Preenche a grade fina só na folga que o navegador oferece, depois do primeiro
-// quadro. A corrida não espera a grade: num PC sem folga ela não enche, e a
-// corrida anda igual.
+// quadro. A corrida não espera a grade: num PC sem folga ela não enche, e cada
+// célula é confirmada quando uma bolinha chega.
 let pararDePreencher = null;   // (o pedido de folga segura a simulação: sair ou trocar cancela)
 function preencherNaFolga(sim) {
   let quadro = 0, espera = 0, folga = 0;
