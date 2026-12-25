@@ -251,12 +251,6 @@ function indiceDosBlocos(tamanho, chaves) {
     get(k) { const n = numeros[k]; return n ? (n - 1) * CELULAS_POR_BLOCO : undefined; },
   };
 }
-function montarCelulas(sim) {
-  const montagem = iniciarCelulas(sim);
-  if (!montagem) return null;
-  montagem.completar();
-  return montagem.celulas;
-}
 function iniciarCelulas(sim) {
   const zonas = sim.pista.zonas || [];
   if (!zonas.length) return null;
@@ -264,7 +258,7 @@ function iniciarCelulas(sim) {
   for (const z of zonas) for (const [x, y] of z.poligono) { x1 = Math.min(x1, x); y1 = Math.min(y1, y); x2 = Math.max(x2, x); y2 = Math.max(y2, y); }
   x1 = Math.floor(x1 / LADO) * LADO; y1 = Math.floor(y1 / LADO) * LADO;
   const nx = Math.ceil((x2 - x1) / LADO) + 1, ny = Math.ceil((y2 - y1) / LADO) + 1;
-  // (12/12) Na Maratona da 2.95, montarCelulas caiu de 3,4–4,8 s pra
+  // (12/12) Na Maratona da 2.95, iniciarCelulas caiu de 3,4–4,8 s pra
   // 0,21–0,27 s no Node. Em janela, largar do checkpoint caiu de
   // 3.009 pra 204 ms. A memória da grade foi de 41,2 pra 7,6 MiB.
   // A pista na diagonal pode deixar quase toda a caixa vazia.
@@ -329,8 +323,9 @@ function iniciarCelulas(sim) {
     }
   }
   const c = { x1, y1, nx, ny, dx, dy, colunas, blocos, valores, vazio, feitas: null };
-  // A corrida pode andar com a grade pela metade: célula em 0 ainda não foi
-  // confirmada e faz a conta exata (ou é confirmada quando uma bolinha chega).
+  // A corrida pode andar com a grade pela metade: antes de preencher, a célula
+  // vale 0 e cai na conta exata; c.feitas marca as já feitas sob demanda (uma
+  // célula feita perto da borda pode valer 0, ou 1 se só o piso foi confirmado).
   function* etapas() {
     for (const [by, linha] of linhas) for (let n = 0; n < LADO_DO_BLOCO; n++) { preencherLinha(by, linha, n); yield; }
   }
@@ -365,8 +360,9 @@ function refazerCelulas(sim) {
 // Fora da caixa dá 0. Dentro, sem bloco guardado, dá c.vazio (1 numa
 // pista sem piso marcado, 0 nas outras).
 // Com a grade adiada, a primeira bolinha que chega numa célula ainda não feita
-// guarda nela a resposta que o preenchimento daria. Perto da borda a resposta é 0
-// (conta exata): c.feitas evita classificar a mesma célula outra vez.
+// grava nela a resposta que o preenchimento daria (até CELULAS_POR_PASSO por
+// passo). Perto da borda uma célula já feita pode valer 0 (ou 1 se só o piso
+// estiver confirmado): c.feitas marca a célula feita para não reclassificar.
 let porConfirmarNoPasso = 0;
 function confirmarCelula(sim, c, k, i, j) {
   const valor = refazerCelula(sim, c, i, j);
@@ -385,7 +381,7 @@ function celula(c, x, y, sim) {
   return confirmarCelula(sim, c, k, i, j);
 }
 // (12/12) A classificação depois da queda tem que mudar junto com a de
-// montarCelulas, pra dar a mesma resposta.
+// iniciarCelulas, pra dar a mesma resposta.
 function refazerCelula(sim, c, i, j) {
   const x = c.x1 + (i + 0.5) * LADO, y = c.y1 + (j + 0.5) * LADO;
   const chave = Math.floor(x / CELULA) * 65536 + Math.floor(y / CELULA);
@@ -493,12 +489,11 @@ function prepararPista(pista, adiarCelulas = false) {
     if (roletas.size) paredeDaRoleta = Uint8Array.from(pista.blocoDaParede, (id) => (roletas.has(id) ? 1 : 0));
   }
   const funis = pista.funis || [];
-  const entradaDasCelulas = { pista, grade, gradeDosPisos };
-  const montagem = adiarCelulas ? iniciarCelulas(entradaDasCelulas) : null;
-  const celulas = adiarCelulas ? montagem?.celulas ?? null : montarCelulas(entradaDasCelulas);
-  if (montagem) celulas.feitas = new Uint8Array(celulas.valores.length);
+  const montagem = iniciarCelulas({ pista, grade, gradeDosPisos });
+  if (montagem && !adiarCelulas) montagem.completar();
+  if (montagem && adiarCelulas) montagem.celulas.feitas = new Uint8Array(montagem.celulas.valores.length);
   dados.preparo = {
-    grade, gradeDosPisos, gradeDosTurbos, celulas, completarCelulas: montagem?.completar ?? null,
+    grade, gradeDosPisos, gradeDosTurbos, celulas: montagem?.celulas ?? null, completarCelulas: adiarCelulas ? montagem?.completar ?? null : null,
     gradeDasParedes: montarGradeDasParedes(pista.paredes), faixaDaRampa: RAMPA.faixa,
     pontasDasParedes: pontasDasParedes(pista.paredes),
     narizes: (pista.zonas || []).filter((z) => z.nariz).map((z) => z.nariz.p),   // (as pontas dos narizes das Divisões: sem pulo nelas)
