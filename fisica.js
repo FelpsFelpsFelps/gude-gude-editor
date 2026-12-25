@@ -1360,20 +1360,51 @@ export const PAS_RAPIDAS = { ligado: true, fracao: 0.5 };
 // por uma pá fica com a posição nova arredondada como o Rapier guarda (f32).
 // Antes: cada roleta pedia as 1.000 de novo (~1,5 ms/passo numa pista com
 // várias roletas). Resultado IDÊNTICO (assinatura conferida).
+// DESEMPENHO (24/12): em vez de testar cada bolinha contra todas as roletas,
+// cada roleta só olha as bolinhas das casas em volta dela (`casasDasRoletas`),
+// na mesma ordem de antes. Quem é empurrada entra nas roletas do lugar novo.
+const CASA_DAS_ROLETAS = 512;
+function casasDasRoletas(rotores) {
+  const L = CASA_DAS_ROLETAS, faixas = rotores.map((r) => { const d = r.braco + RAIO + 1; return [r.centro[0] - d, r.centro[1] - d, r.centro[0] + d, r.centro[1] + d]; });
+  const x1 = Math.min(...faixas.map((f) => f[0])), y1 = Math.min(...faixas.map((f) => f[1]));
+  const nx = Math.floor((Math.max(...faixas.map((f) => f[2])) - x1) / L) + 1, ny = Math.floor((Math.max(...faixas.map((f) => f[3])) - y1) / L) + 1;
+  const casas = new Map();
+  faixas.forEach((f, q) => {
+    for (let j = Math.floor((f[1] - y1) / L); j <= Math.floor((f[3] - y1) / L); j++) for (let i = Math.floor((f[0] - x1) / L); i <= Math.floor((f[2] - x1) / L); i++) {
+      const k = j * nx + i, casa = casas.get(k);
+      if (casa) casa.push(q); else casas.set(k, [q]);
+    }
+  });
+  return { x1, y1, nx, ny, casas, perto: rotores.map(() => []) };
+}
+function roletasEm(c, x, y) {
+  const i = Math.floor((x - c.x1) / CASA_DAS_ROLETAS), j = Math.floor((y - c.y1) / CASA_DAS_ROLETAS);
+  return i >= 0 && j >= 0 && i < c.nx && j < c.ny ? c.casas.get(j * c.nx + i) : undefined;
+}
+function separarPorRoleta(sim, pos) {
+  const c = sim.casasDasRoletas ??= casasDasRoletas(sim.rotores), bs = sim.bolinhas;
+  for (const l of c.perto) l.length = 0;
+  for (let n = 0; n < bs.length; n++) {
+    const b = bs[n];
+    if (!b.viva || b.voo || b.tubo || !b.corpo) continue;
+    const quais = roletasEm(c, pos[2 * n] * ESCALA, pos[2 * n + 1] * ESCALA);
+    if (quais) for (const q of quais) c.perto[q].push(n);
+  }
+  return c;
+}
 function varrerPasRapidas(sim, leitura) {
-  let pos = null;
-  for (const r of sim.rotores) {
+  let pos = null, casas = null;
+  for (let q = 0; q < sim.rotores.length; q++) {
+    const r = sim.rotores[q];
     if (r.caiu) continue;
     const giro = r.angulo - r.anterior, D = Math.abs(giro);
     if (!D) continue;
     const dMin = Math.max(r.cubo, (RAIO * PAS_RAPIDAS.fracao) / D), dMax = r.braco + RAIO;
     if (dMin >= dMax) continue;
     const s = giro > 0 ? 1 : -1, [cx, cy] = r.centro, entre = (Math.PI * 2) / r.pas, w = Math.abs(r.omega);
-    if (!pos) pos = posicoesDoPasso(sim, leitura);
-    const bs = sim.bolinhas;
-    for (let n = 0; n < bs.length; n++) {
-      const b = bs[n];
-      if (!b.viva || b.voo || b.tubo || !b.corpo) continue;
+    if (!pos) { pos = posicoesDoPasso(sim, leitura); casas = separarPorRoleta(sim, pos); }
+    for (const n of casas.perto[q]) {
+      const b = sim.bolinhas[n];
       const px = pos[2 * n], py = pos[2 * n + 1], dx = px * ESCALA - cx, dy = py * ESCALA - cy;
       if (Math.abs(dx) > dMax || Math.abs(dy) > dMax) continue;
       const dist = Math.hypot(dx, dy);
@@ -1389,6 +1420,10 @@ function varrerPasRapidas(sim, leitura) {
       const a2 = alfa + s * desloca, ca = Math.cos(a2), sa = Math.sin(a2), nx = m(cx + ca * dist), ny = m(cy + sa * dist);
       b.corpo.setTranslation({ x: nx, y: ny }, true);
       pos[2 * n] = Math.fround(nx); pos[2 * n + 1] = Math.fround(ny);
+      for (const outra of roletasEm(casas, pos[2 * n] * ESCALA, pos[2 * n + 1] * ESCALA) || []) {
+        const lista = casas.perto[outra];
+        if (outra > q && !lista.includes(n)) { const k = lista.findIndex((o) => o > n); lista.splice(k < 0 ? lista.length : k, 0, n); }
+      }
       const v = velocidadeEm(b.corpo, leitura), tx = -sa * s, ty = ca * s;
       const radial = v.x * ca + v.y * sa, lado = Math.max(v.x * tx + v.y * ty, m(w * dist));
       b.corpo.setLinvel({ x: ca * radial + tx * lado, y: sa * radial + ty * lado }, true);
