@@ -252,6 +252,12 @@ function indiceDosBlocos(tamanho, chaves) {
   };
 }
 function montarCelulas(sim) {
+  const montagem = iniciarCelulas(sim);
+  if (!montagem) return null;
+  montagem.completar();
+  return montagem.celulas;
+}
+function iniciarCelulas(sim) {
   const zonas = sim.pista.zonas || [];
   if (!zonas.length) return null;
   let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
@@ -290,9 +296,9 @@ function montarCelulas(sim) {
   const indicesDosPisos = pisos?.map((p, i) => indiceDoPoligono.get(p) ?? zonas.length + i);
   // (12/12) Esta classificação e a de refazerCelula (depois da queda)
   // têm que mudar juntas pra dar a mesma resposta.
-  for (const [by, linha] of linhas) {
+  function preencherLinha(by, linha, n) {   // (n: qual das 8 linhas de células do bloco)
     const j0 = by * LADO_DO_BLOCO - dy;
-    for (let j = Math.max(0, j0); j < Math.min(ny, j0 + LADO_DO_BLOCO); j++) {
+    for (let j = Math.max(0, j0 + n); j < Math.min(ny, j0 + n + 1); j++) {
       const cy = y1 + (j + 0.5) * LADO, deslocamento = (j - j0) * LADO_DO_BLOCO;
       const contornos = [];
       for (const { bx, base, zona, piso } of linha) {
@@ -322,7 +328,21 @@ function montarCelulas(sim) {
       }
     }
   }
-  return { x1, y1, nx, ny, dx, dy, colunas, blocos, valores, vazio };
+  const c = { x1, y1, nx, ny, dx, dy, colunas, blocos, valores, vazio };
+  // A corrida pode andar com a grade pela metade: célula em 0 ainda não foi
+  // confirmada e faz a conta exata.
+  function* etapas() {
+    for (const [by, linha] of linhas) for (let n = 0; n < LADO_DO_BLOCO; n++) { preencherLinha(by, linha, n); yield; }
+  }
+  let fila = null;
+  function completar(pausar) {   // (true = terminou)
+    fila ??= etapas();
+    // (se der erro no meio, a próxima tentativa refaz do começo: a fila de um gerador que falhou parece pronta)
+    try { while (!fila.next().done) if (pausar && pausar()) return false; }
+    catch (e) { fila = null; throw e; }
+    return true;
+  }
+  return { celulas: c, completar };
 }
 function indiceDaCelula(c, i, j) {
   const ix = i + c.dx, iy = j + c.dy;
@@ -409,13 +429,17 @@ function dadosDaPista(pista) {
   }
   return dados;
 }
-function prepararPista(pista) {
+function prepararPista(pista, adiarCelulas = false) {
   const dados = dadosDaPista(pista);
   if (dados.preparo) {
     const { preparo } = dados;
     if (!Object.is(preparo.faixaDaRampa, RAMPA.faixa)) {
       preparo.gradeDasParedes = montarGradeDasParedes(pista.paredes);
       preparo.faixaDaRampa = RAMPA.faixa;
+    }
+    if (!adiarCelulas && preparo.completarCelulas) {
+      preparo.completarCelulas();
+      preparo.completarCelulas = null;
     }
     return preparo;
   }
@@ -454,8 +478,11 @@ function prepararPista(pista) {
     if (roletas.size) paredeDaRoleta = Uint8Array.from(pista.blocoDaParede, (id) => (roletas.has(id) ? 1 : 0));
   }
   const funis = pista.funis || [];
+  const entradaDasCelulas = { pista, grade, gradeDosPisos };
+  const montagem = adiarCelulas ? iniciarCelulas(entradaDasCelulas) : null;
+  const celulas = adiarCelulas ? montagem?.celulas ?? null : montarCelulas(entradaDasCelulas);
   dados.preparo = {
-    grade, gradeDosPisos, gradeDosTurbos, celulas: montarCelulas({ pista, grade, gradeDosPisos }),
+    grade, gradeDosPisos, gradeDosTurbos, celulas, completarCelulas: montagem?.completar ?? null,
     gradeDasParedes: montarGradeDasParedes(pista.paredes), faixaDaRampa: RAMPA.faixa,
     pontasDasParedes: pontasDasParedes(pista.paredes),
     narizes: (pista.zonas || []).filter((z) => z.nariz).map((z) => z.nariz.p),   // (as pontas dos narizes das Divisões: sem pulo nelas)
@@ -466,9 +493,15 @@ function prepararPista(pista) {
   };
   return dados.preparo;
 }
-export function criarMundo(RAPIER, pista, { ajuste = AJUSTE_PADRAO } = {}) {
+function vincularCelulasAdiadas(sim, preparo) {
+  sim.completarCelulas = (pausar) => {
+    if (preparo.completarCelulas && !preparo.completarCelulas(pausar)) return;
+    preparo.completarCelulas = sim.completarCelulas = null;
+  };
+}
+export function criarMundo(RAPIER, pista, { ajuste = AJUSTE_PADRAO, adiarCelulas = false } = {}) {
   const a = { ...AJUSTE_PADRAO, ...ajuste };
-  const p = prepararPista(pista);
+  const p = prepararPista(pista, adiarCelulas);
   const mundo = new RAPIER.World({ x: 0, y: 0 });
   const sim = { RAPIER, mundo, pista, ajuste: a, semente: null, passos: 0, tempo: 0, largou: false, tempoDaLargada: null,
                 batalha: null,   // (BATTLE ROYALE: ver arena.js; null = corrida)
@@ -477,6 +510,7 @@ export function criarMundo(RAPIER, pista, { ajuste = AJUSTE_PADRAO } = {}) {
                 gradeDasParedes: p.gradeDasParedes, pontasDasParedes: p.pontasDasParedes, ladoDasParedes: p.ladoDasParedes,
                 narizes: p.narizes, celulas: p.celulas, paredeDaRoleta: p.paredeDaRoleta, canhoes: p.canhoes, funis: p.funis, temPinosNoFunil: p.temPinosNoFunil,
                 reboteDoBumper: BUMPER.rebote || reboteDaPista(pista) };
+  if (p.completarCelulas) vincularCelulasAdiadas(sim, p);
   // Cada mundo põe as peças na MESMA ordem de antes (até os handles importam).
   // Paredes: cápsulas (pontas redondas: sem quina na emenda) e postes: círculos
   for (const parede of p.paredes) guardarParede(sim, parede);
@@ -1856,6 +1890,7 @@ function tirarDaGrade(grade, forma, indices, folga, C) {
   }
 }
 export function derrubarBlocos(sim, ids) {
+  sim.completarCelulas?.();   // (a queda copia a grade: a cópia não seria mais preenchida)
   const P = sim.pista, cai = (id) => ids.has(id);
   if (!sim.blocosCaidos) {
     // A preparação serve a várias corridas. Só esta simulação perde os blocos.
