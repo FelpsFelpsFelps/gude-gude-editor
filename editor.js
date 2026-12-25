@@ -27,7 +27,7 @@
 
 import { BLOCOS, GRUPOS, degrauDe, quantosDegraus, valorDoDegrau, TEMA_DE_CIMA, blocoNovo, conexoesDoBloco, dentroDoPoligono, emSequencia, encadear, encaixar,
          TAMANHO_DO_CAMPO, contornoDaPorta, contornoDaSaidaDePortal, geometriaDoBloco, montarPista, normalizarGiro, parametrosDoBloco, podeTestar, transformacao } from "./blocos.js";
-import { COR_DO_PORTAL, desenharBandeira, desenharBotoesEPortasSimples, desenharCanhaoDeCima, desenharFaixasDaChegada, desenharFunilSimples, desenharPistaPequena, desenharPortaisSimples, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
+import { COR_DO_PORTAL, desenharBandeira, desenharBotoesEPortasSimples, desenharCanhaoDeCima, desenharFaixasDaChegada, desenharFunilSimples, desenharPistaPequena, desenharPortaisSimples, desenharSoltosSimples, esquecerDesenhosProntos, paletaDoTema } from "./desenho.js";
 import { TEMAS } from "./temas.js";
 import { ELEVACAO_DO_CANHAO, RAIO, direcoesDaPista } from "./fisica.js";
 import { VERSAO_DO_JOGO } from "./versao.js";
@@ -241,7 +241,7 @@ function cartaoDaPista(p, oficial) {
     const w = Math.round(previa.clientWidth * dpr), h = Math.round(previa.clientHeight * dpr);
     if (!w || !h || !a.pista) return;
     previa.width = w; previa.height = h;
-    desenharPistaPequena(previa.getContext("2d"), a.pista, w, h, 10 * dpr);
+    desenharPistaPequena(previa.getContext("2d"), a.pista, w, h, 10 * dpr, JSON.stringify([p.jogo, p.blocos]));
   });
   return cartao;
 }
@@ -575,7 +575,7 @@ function abrirTemas() {
     const c = b.querySelector("canvas"), w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
     if (!w || !h || !analise || !analise.pista) continue;
     c.width = w; c.height = h;
-    desenharPistaPequena(c.getContext("2d"), { ...analise.pista, tema: b.dataset.tema }, w, h, 6 * dpr);
+    desenharPistaPequena(c.getContext("2d"), { ...analise.pista, tema: b.dataset.tema }, w, h, 6 * dpr, analise.pista);
   }
 }
 function fecharTemas() { $("ed-temas").hidden = true; }
@@ -3179,7 +3179,7 @@ let camadasDoEditor = fazerCamadas();
 // imagens prontas da pista e as miniaturas são refeitas (antes a pista sumia até
 // mexer no zoom). Outra vez 1 s depois: cada tela volta na sua hora.
 tela.addEventListener("contextrestored", () => {
-  const refazer = () => { camadasDoEditor = fazerCamadas(); ultimoDesenho = { chave: "", quando: 0, analise: null }; if (aberto && rascunho && !$("ed-construcao").hidden && !$("editor").hidden) redesenharPrevias(); };
+  const refazer = () => { esquecerDesenhosProntos(); camadasDoEditor = fazerCamadas(); ultimoDesenho = { chave: "", quando: 0, analise: null }; if (aberto && rascunho && !$("ed-construcao").hidden && !$("editor").hidden) redesenharPrevias(); };
   refazer(); setTimeout(refazer, 1000);
 });
 const camadasDaPista = (p, paleta, agora) => camadasDoEditor(p, paleta, rascunho.tema, cam.zoom, dpr, agora);

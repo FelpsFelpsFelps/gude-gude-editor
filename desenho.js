@@ -2813,7 +2813,49 @@ function desenharChegadas(ctx, sim, bx, by, gira, fracao) {
 // desenharam algo com os blocos, e o meio não aparecia). Até 02/12, pista longa
 // mostrava só o COMEÇO, uma barra "/" e o FINAL (28/11); saiu: a inteira é até
 // mais leve (desenha uma vez, a cortada desenhava duas).
-export function desenharPistaPequena(g, p, w, h, margem) {
+const MINIATURAS = new Map(), IDS_DAS_MINIATURAS = new WeakMap();
+const LIMITE_DE_MINIATURAS = 64, LIMITE_DE_PIXELS_DAS_MINIATURAS = 4_000_000;
+const MINIMO_DE_SEGMENTOS_PARA_CACHE = 1_000;
+let proximaMiniatura = 0, pixelsDasMiniaturas = 0;
+// (02/12) Nos cartões, a tela acabou de ser limpa. Se voltamos à mesma
+// definição (ou à mesma geometria já montada), basta copiar o desenho pronto.
+export function desenharPistaPequena(g, p, w, h, margem, definicao = null) {
+  // Nas pistas pequenas, desenhar direto custa menos que copiar o primeiro quadro.
+  if (definicao === null || p.paredes.length < MINIMO_DE_SEGMENTOS_PARA_CACHE ||
+      g.canvas.width !== w || g.canvas.height !== h || w * h > LIMITE_DE_PIXELS_DAS_MINIATURAS) {
+    return pintarPistaPequena(g, p, w, h, margem);
+  }
+  let id = definicao;
+  if (typeof definicao === "object") {
+    if (!IDS_DAS_MINIATURAS.has(definicao)) IDS_DAS_MINIATURAS.set(definicao, ++proximaMiniatura);
+    id = IDS_DAS_MINIATURAS.get(definicao);
+  }
+  // A mesma definição pode ter outra caixa conforme o número de bolinhas na largada.
+  const { x1, y1, x2, y2 } = p.caixa;
+  const chave = JSON.stringify([id, p.jogo, p.tema || "classico", x1, y1, x2, y2, w, h, margem]);
+  const pronta = MINIATURAS.get(chave);
+  if (pronta) {
+    MINIATURAS.delete(chave); MINIATURAS.set(chave, pronta);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.drawImage(pronta, 0, 0);
+    return;
+  }
+  pintarPistaPequena(g, p, w, h, margem);
+  while (MINIATURAS.size && (MINIATURAS.size >= LIMITE_DE_MINIATURAS || pixelsDasMiniaturas + w * h > LIMITE_DE_PIXELS_DAS_MINIATURAS)) {
+    const [antiga, tela] = MINIATURAS.entries().next().value;
+    pixelsDasMiniaturas -= tela.width * tela.height;
+    MINIATURAS.delete(antiga);
+    tela.width = 0; tela.height = 0;
+  }
+  const tela = document.createElement("canvas");
+  tela.width = w; tela.height = h;
+  // Guarda a miniatura pronta em memória da CPU. Se o destino também estiver
+  // na CPU, as próximas cópias não esperam pela GPU.
+  tela.getContext("2d", { willReadFrequently: true }).drawImage(g.canvas, 0, 0);
+  MINIATURAS.set(chave, tela);
+  pixelsDasMiniaturas += w * h;
+}
+function pintarPistaPequena(g, p, w, h, margem) {
   const paleta = paletaDoTema(p.tema || "classico"), c = p.caixa;
   const z = Math.min((w - margem * 2) / (c.x2 - c.x1), (h - margem * 2) / (c.y2 - c.y1));
   g.setTransform(1, 0, 0, 1, 0, 0);
@@ -2972,7 +3014,12 @@ function desenharMiniatura(g, p, paleta, z) {
 let TELA_DO_CANHAO = null;
 // (14/12: a placa de vídeo caiu e o navegador devolveu as telas VAZIAS: os
 // desenhos guardados aqui são refeitos na próxima vez que forem usados)
-export function esquecerDesenhosProntos() { PADROES_DAS_LISTRAS.clear(); TELA_DO_CANHAO = camadaDaRampa = camadaDoChao = camadaDasPontas = null; }
+export function esquecerDesenhosProntos() {
+  PADROES_DAS_LISTRAS.clear();
+  TELA_DO_CANHAO = camadaDaRampa = camadaDoChao = camadaDasPontas = null;
+  for (const tela of MINIATURAS.values()) { tela.width = 0; tela.height = 0; }
+  MINIATURAS.clear(); pixelsDasMiniaturas = 0;
+}
 let canhoesNaTela = 0;   // (quantos canhões estão perto da tela neste quadro; ver superAmostrar)
 // (01/12: o usuário não viu diferença nenhuma — o 2× desligou SEMPRE; para religar
 // com poucos canhões, ponha aqui a partir de quantos canhões ele desliga, ex.: 2)
