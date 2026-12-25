@@ -429,10 +429,12 @@ function corMediaDoCenario(chave, base, manchas) {
 }
 
 // ---------- Texturas (feitas uma vez; o sorteio tem semente: sempre igual) ----------
-function textura(tipo, p) {
+// São fontes de desenho. Mantém a aceleração quando alguém lê os pixels de
+// uma textura compartilhada, como no cálculo da cor média do cenário.
+function textura(tipo) {
   const T = 256, c = document.createElement("canvas");
   c.width = c.height = T;
-  const g = c.getContext("2d"), sorte = sorteador(tipo === "placas" ? 7 : tipo === "granulado" ? 11 : 3);
+  const g = c.getContext("2d", { willReadFrequently: false }), sorte = sorteador(tipo === "placas" ? 7 : tipo === "granulado" ? 11 : 3);
   g.clearRect(0, 0, T, T);
   if (tipo === "placas") {
     // 4 placas por textura, cada uma num tom levemente diferente, com a junta
@@ -453,7 +455,7 @@ function textura(tipo, p) {
   return c;
 }
 // O CHÃO de cada tema, visto de cima (30/11, escolhido pelo usuário pelas
-// fotos): um ladrilho feito uma vez por pista (sorteio com semente: igual em
+// fotos): um ladrilho feito uma vez por tema (sorteio com semente: igual em
 // todas as páginas), desenhado no lugar da grade do cenário. Só no 3D (corrida
 // e TESTE 3D); o editor 2D, o TESTE simples e as miniaturas usam só a cor
 // "terreno" do tema. Tema sem chão próprio = a grade de antes.
@@ -465,7 +467,7 @@ function texturaDoChaoDoTema(id) {
   if (!t || !t.terreno) return null;
   const T = id === "espacial" || id === "neon" ? 1024 : 512, c = document.createElement("canvas");
   c.width = c.height = T;
-  const g = c.getContext("2d"), r = sorteador(1234 + id.length * 17);
+  const g = c.getContext("2d", { willReadFrequently: false }), r = sorteador(1234 + id.length * 17);
   // (o que passa da borda é desenhado também do outro lado: emenda sem costura)
   const dosDoisLados = (f) => { for (const dx of [-T, 0, T]) for (const dy of [-T, 0, T]) { g.save(); g.translate(dx, dy); f(); g.restore(); } };
   const graos = (n, cor, tam) => { for (let i = 0; i < n; i++) { const x = r() * T, y = r() * T, s = tam(); g.fillStyle = cor(); g.fillRect(x, y, s, s); } };
@@ -517,7 +519,7 @@ function manchasDoChaoDoTema(id) {
   if (id !== "vulcanico" && id !== "gelo" && id !== "natal" && id !== "floresta") return null;
   const T = 1536, c = document.createElement("canvas");
   c.width = c.height = T;
-  const g = c.getContext("2d"), rr = sorteador(4321 + id.length * 31);
+  const g = c.getContext("2d", { willReadFrequently: false }), rr = sorteador(4321 + id.length * 31);
   const dosDoisLados = (f) => { for (const dx of [-T, 0, T]) for (const dy of [-T, 0, T]) { g.save(); g.translate(dx, dy); f(); g.restore(); } };
   const mancha = (x, y, s, cor, a) => {
     const gr = g.createRadialGradient(x, y, 0, x, y, s);
@@ -551,7 +553,7 @@ function manchasDoChaoDoTema(id) {
 function texturaDoCenario(tipo) {
   const T = 512, c = document.createElement("canvas");
   c.width = c.height = T;
-  const g = c.getContext("2d"), sorte = sorteador(tipo === "grade" ? 5 : 9);
+  const g = c.getContext("2d", { willReadFrequently: false }), sorte = sorteador(tipo === "grade" ? 5 : 9);
   if (tipo === "grade") {
     g.strokeStyle = css(BRANCO, 0.035); g.lineWidth = 2;
     for (let i = 0; i <= T; i += 128) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, T); g.moveTo(0, i); g.lineTo(T, i); g.stroke(); }
@@ -566,6 +568,29 @@ function texturaDoCenario(tipo) {
     }
   }
   return c;
+}
+
+// (02/12) A textura não muda quando troca a pista ou abre o Teste de novo.
+// Só os padrões pertencem ao canvas da tela.
+const TEXTURAS_DO_PISO = new Map(), TEXTURAS_DO_TEMA = new Map(), TEXTURAS_DO_CENARIO = new Map();
+const LIMITE_DE_TEMAS = 2;
+function prepararTexturas(d, v) {
+  if (!TEXTURAS_DO_PISO.has(v.chao)) TEXTURAS_DO_PISO.set(v.chao, textura(v.chao));
+  d.texturaDoChao = TEXTURAS_DO_PISO.get(v.chao);
+  if (d.arte.chao) {
+    d.texturaDoCenario = d.arte.chao;
+    d.manchasDoChao = null;
+    return;
+  }
+  const doTema = TEXTURAS_DO_TEMA.get(v.tema) || { base: texturaDoChaoDoTema(v.tema), manchas: manchasDoChaoDoTema(v.tema) };
+  // Ficam só os dois últimos temas usados. O que sai não é zerado: um desenho
+  // aberto ainda pode usar a textura, e ela vai embora junto com ele.
+  TEXTURAS_DO_TEMA.delete(v.tema); TEXTURAS_DO_TEMA.set(v.tema, doTema);
+  if (TEXTURAS_DO_TEMA.size > LIMITE_DE_TEMAS) TEXTURAS_DO_TEMA.delete(TEXTURAS_DO_TEMA.keys().next().value);
+  const { base, manchas } = doTema;
+  if (!base && !TEXTURAS_DO_CENARIO.has(v.cenario)) TEXTURAS_DO_CENARIO.set(v.cenario, texturaDoCenario(v.cenario));
+  d.texturaDoCenario = base || TEXTURAS_DO_CENARIO.get(v.cenario);
+  d.manchasDoChao = manchas;
 }
 
 // ---------- Caminhos ----------
@@ -618,9 +643,7 @@ function preparar(d) {
   d.versaoDaArte = versaoDaArte();
   d.arte = {};
   for (const nome of Object.keys(ARTE)) d.arte[nome] = arteDe(v.tema, nome);
-  d.texturaDoChao = textura(v.chao, p);
-  d.texturaDoCenario = d.arte.chao || texturaDoChaoDoTema(v.tema) || texturaDoCenario(v.cenario);
-  d.manchasDoChao = d.arte.chao ? null : manchasDoChaoDoTema(v.tema);
+  prepararTexturas(d, v);
   d.corDoCenario = corMediaDoCenario(`${v.tema}|${v.cenario}|${d.arte.chao ? d.versaoDaArte : ""}`, d.texturaDoCenario, d.manchasDoChao) || p.terreno;
   d.padroesDoChao = null;
   // (todos no MESMO sentido — 02/12, ENCONTRO DE PISTAS: o chão é pintado num
@@ -3017,6 +3040,7 @@ let TELA_DO_CANHAO = null;
 export function esquecerDesenhosProntos() {
   PADROES_DAS_LISTRAS.clear();
   TELA_DO_CANHAO = camadaDaRampa = camadaDoChao = camadaDasPontas = null;
+  TEXTURAS_DO_PISO.clear(); TEXTURAS_DO_TEMA.clear(); TEXTURAS_DO_CENARIO.clear();
   for (const tela of MINIATURAS.values()) { tela.width = 0; tela.height = 0; }
   MINIATURAS.clear(); pixelsDasMiniaturas = 0;
 }
