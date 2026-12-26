@@ -100,6 +100,9 @@ export function telaDaImagem(imagem, nome) {
   return c;
 }
 
+// (26/12) A placa de vídeo caiu: as imagens guardadas voltaram vazias. Esquecendo os
+// pedidos, a próxima lista do programa (2x por segundo) carrega todas de novo
+export function esquecerArte() { pedidas.clear(); }
 // A lista do programa: {"floresta/chao": "floresta/chao.png?v=...", ...}
 export function usarArte(lista) {
   if (!lista || typeof lista !== "object") return;

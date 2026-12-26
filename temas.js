@@ -61,10 +61,12 @@ export const TEMAS = {
   // numa prévia — o "G": o verde liso parecia mesa de sinuca, o xadrez no piso
   // ficou feio). O chão é a neve do tema Neve; listras: as paredes de BENGALA
   // DOCE [cor, cor, tamanho do padrão: a listra tem 1/4 dele] (só no 3D: o
-  // editor, o TESTE simples e as miniaturas usam a cor lisa). É o tema das
-  // PISTAS NOVAS do editor (TEMA_DAS_PISTAS_NOVAS em cima/editor.js).
+  // editor, o TESTE simples e as miniaturas usam a cor lisa).
+  // INDISPONÍVEL (26/12, pedido do usuário): fora da lista de temas e as pistas novas
+  // começam no Clássico; as pistas e os códigos que já usam continuam com ele. NÃO apagar
+  // daqui, de TEMAS_1 (codigo.js) nem de pistas_personalizadas.py. Para voltar, tirar a marca.
   natal: {
-    nome: "Natal", terreno: "#e8eef0", fundo: ["#0f4a2a", "#17603a"],
+    indisponivel: true, nome: "Natal", terreno: "#e8eef0", fundo: ["#0f4a2a", "#17603a"],
     parede: ["#ffffff", "#d62a2a"], pino: ["#d62a2a", "#ffffff"], listras: ["#d62a2a", "#ffffff", 72],
     campo: "230, 80, 80", grade: "255, 255, 255", enfeite: "neve",
   },
