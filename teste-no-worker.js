@@ -14,14 +14,14 @@ function aplicarRetrato(sim, m) {
       sim.botoes.length - 4 * sim.portas.length) / 7;
     sim.bolinhas = Array.from({ length: quantas }, (_, id) => ({
       id, skin: 1 + (id % 5), corpo: { v: null, linvel() { return this.v; } }, x: 0, y: 0, g: 0, ax: 0, ay: 0, ag: 0,
-      viva: true, chegou: false, voo: null, tubo: null, quique: null, saiuDoCano: undefined, chegada: null, tempo: null,
+      viva: true, chegou: false, noFreio: false, voo: null, tubo: null, quique: null, saiuDoCano: undefined, chegada: null, tempo: null,
     }));
   }
   let i = 0;
   for (const b of sim.bolinhas) {
     b.x = numeros[i++]; b.y = numeros[i++]; b.g = numeros[i++];
     b.ax = numeros[i++]; b.ay = numeros[i++]; b.ag = numeros[i++];
-    const estado = numeros[i++]; b.viva = estado === 1; b.chegou = estado === 2;
+    const estado = numeros[i++]; b.viva = estado === 1 || estado === 3; b.chegou = estado === 2; b.noFreio = estado === 3;
     b.voo = b.tubo = b.quique = null; b.saiuDoCano = undefined;
   }
   for (const r of sim.rotores) { r.angulo = numeros[i++]; r.anterior = numeros[i++]; }
@@ -59,6 +59,7 @@ function aplicarRetrato(sim, m) {
   for (const k of LISTAS.slice(2)) {
     if (eventos[k]) sim[k].push(...eventos[k]);
   }
+  if (m.barreiras) m.barreiras.forEach((b, j) => { sim.barreiras[j].caiu = b.caiu; sim.barreiras[j].batidas = b.batidas; });
 }
 
 // Ao sair do Testar, liberamos o mundo. O Worker fica vivo para reutilizar o Rapier.
@@ -96,6 +97,7 @@ export function abrirMotorDoTeste(pista, opcoes, aoFalhar, abertura = Symbol()) 
     bumpers: (pista.bumpers || []).map(() => ({ batida: 0 })),
     botoes: (pista.botoes || []).map(() => ({ apertado: null })),
     portas: (pista.portas || []).map(() => ({ inicio: null, deslize: 0, anterior: 0 })),
+    barreiras: (pista.barreiras || []).map(() => ({ caiu: false, batidas: [] })),
   };
   const fila = new Map();
   let revisao = 0, pedidoAte = 0, abriu = false, fechou = false;
@@ -104,8 +106,8 @@ export function abrirMotorDoTeste(pista, opcoes, aoFalhar, abertura = Symbol()) 
   const pronto = new Promise((ok, falha) => { resolver = ok; rejeitar = falha; });
   const motor = {
     sim, pronto, opcoes,
-    adiantar() {
-      if (sim.largou) pedir(sim.passos + JANELA_DE_PASSOS);
+    adiantar(vezes = 1) {
+      if (sim.largou) pedir(sim.passos + Math.max(JANELA_DE_PASSOS, Math.ceil(vezes * 2)));
     },
     avancar() {
       const alvo = sim.passos + 1;

@@ -14,7 +14,7 @@ function retrato(acao, enviarGrade = false) {
   for (const b of sim.bolinhas) {
     numeros[i++] = b.x; numeros[i++] = b.y; numeros[i++] = b.g;
     numeros[i++] = b.ax; numeros[i++] = b.ay; numeros[i++] = b.ag;
-    numeros[i++] = b.viva ? 1 : b.chegou ? 2 : 0;
+    numeros[i++] = b.viva ? (b.noFreio ? 3 : 1) : b.chegou ? 2 : 0;
     const { voo, tubo, quique, saiuDoCano } = b;
     const pulinho = quique && sim.passos - quique.passo < DURACAO_DO_QUIQUE ? quique : null;
     const saiu = sim.passos - saiuDoCano < 15 ? saiuDoCano : undefined;
@@ -59,10 +59,14 @@ function retrato(acao, enviarGrade = false) {
       pedacos.push({ corpo: corpo ? true : null, forma, x, y, ax, ay, g, inicio, cai, caiu, sumiu });
     }
   }
+  const barreiras = sim.barreiras?.length
+    ? sim.barreiras.map(({ caiu, batidas }) => ({ caiu: !!caiu, batidas: batidas.map(({ passo, lado }) => ({ passo, lado })) }))
+    : undefined;
   const { passos, tempo, tempoDaLargada, largou } = sim;
   postMessage({
     acao, rodada: pedido.rodada, revisao, passos, tempo, tempoDaLargada, largou, porteira: !!sim.porteira,
     numeros, extras, eventos, pedacos,
+    ...(barreiras && { barreiras }),
     ...(enviarGrade && { gradeDosPisos: sim.gradeDosPisos }),
   }, [numeros.buffer]);
 }

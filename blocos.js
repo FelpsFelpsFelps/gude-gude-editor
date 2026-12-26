@@ -420,6 +420,17 @@ export const BLOCOS = {
     alcas: (p) => [linear("comprimento", [p.comprimento, 0], [1, 0]), ...lados("largura", p.comprimento / 2, p.largura),
                    linear("forca", [p.comprimento / 2, 0], [1, 0], 0.1)],
   },
+  // FREIO (26/12, pedido do usuário: "desacelera a bolinha até a velocidade desejada...
+  // não altera a direção"; nome dele; poça de piche aprovada na prévia): quem está acima
+  // da velocidade da poça perde o que passa dela; nunca para, vira nem empurra. A poça que
+  // se vê é a que freia (contornoDaPoca). Física em fisica.js (FREIO)
+  freio: {
+    nome: "Freio", grupo: "Soltos", icone: "droplet", solto: true,
+    descricao: "Uma poça de piche: quem passa por cima perde velocidade até a que você escolher, sem mudar de direção. Vai em qualquer lugar.",
+    params: [numero("comprimento", "Comprimento", 60, 1500, 10, 220), numero("largura", "Largura", 40, 840, 10, 120), numero("velocidade", "Velocidade na poça", 10, 100, 10, 40, "%")],
+    aplicar(t, p) { t.freios.push({ poligono: contornoDaPoca(p.comprimento, p.largura), velocidade: p.velocidade, origem: [0, 0], comprimento: p.comprimento, largura: p.largura, angulo: 0 }); },
+    alcas: (p) => [linear("comprimento", [p.comprimento, 0], [1, 0]), ...lados("largura", p.comprimento / 2, p.largura)],
+  },
   // BUMPER (29/11, pedido do usuário: "como o Turbo, em qualquer lugar"): um
   // pino redondo que, ao ser tocado, joga a bolinha para fora, na direção de
   // onde ela bateu (do centro do bumper para a bolinha). Física em fisica.js
@@ -466,6 +477,17 @@ export const BLOCOS = {
     params: [fixo(numero("canal", "Canal", 1, 999, 1, 1, "")), numero("velocidade", "Velocidade na saída", 20, 100, 10, 50, "%")],
     aplicar(t) { t.saidasDePortal.push({ centro: [0, 0], dir: [1, 0] }); },
     alcas: () => [],
+  },
+  // BARREIRA (26/12, pedido do usuário: "uma reta com um CAMPO DE FORÇA. A bolinha
+  // só entra, não sai"; nome dele, desenho C escolhido por ele): passa para a frente
+  // sem perder velocidade; quem tenta voltar bate, com um quique fraco. Paredes dos
+  // dois lados sempre. Quem voa passa por cima. Física em fisica.js (BARREIRA)
+  barreira: {
+    nome: "Barreira", grupo: "Peças", icone: "shield-half",
+    descricao: "Uma reta curta com um campo de força: a bolinha passa para a frente e não consegue mais voltar.",
+    params: [numero("comprimento", "Comprimento", 100, 600, 10, 200), corredorComBarra()],
+    aplicar(t, p) { t.barreira(p.comprimento); },
+    alcas: (p) => [linear("comprimento", [p.comprimento, 0], [1, 0]), ...lados("corredor", p.comprimento / 2, p.corredor)],
   },
   // BOTÃO + PORTA (07/12, pedido do usuário; esboço aprovado): o BOTÃO é um
   // círculo posto no chão ou em cima de uma parede, que NÃO é obstáculo; a 1ª
@@ -537,6 +559,7 @@ const DEGRAUS = {
   comeco_reto: { comprimento: [100] },
   reta: { comprimento: [340], corredor: { valores: LARGURAS_DO_CORREDOR } },
   curva: { raio: [90], corredor: { valores: LARGURAS_DO_CORREDOR } },
+  barreira: { comprimento: [100], corredor: { valores: LARGURAS_DO_CORREDOR } },
   funil: { comprimento: [120], largura: { valores: LARGURAS_DO_FUNIL } },
   salao: { largura: [130], comprimento: [180] },
   salao_pinos: { largura: [130], comprimento: [180] },   // (degrau 5 = 820 e 10 = 1820: os máximos)
@@ -551,6 +574,7 @@ const DEGRAUS = {
   canhao: { distancia: [100] },
   funil3d: { mira: [25], raio: [100] },   // (TAMANHO DA BACIA, 03/12, pedido do usuário: "o Funil 3D menor" — 300, 400, 500, 600; o 600 de sempre é o padrão)
   turbo_solto: { comprimento: [160], largura: [60, 68], forca: [4] },
+  freio: { comprimento: [80], largura: [40] },   // (a velocidade: 10 degraus de 10%, mostrando a porcentagem — pedido do usuário)
   bumper: { raio: [10], forca: [2] },
   caixa: { lado: [10] },
   // (a PORTA, 07/12: um degrau para cada largura de corredor — a largura + 20, de parede a parede)
@@ -657,8 +681,8 @@ export function geometriaDoBloco(tipo, params, quantas = 1000, larguraDeEntrada 
   }
   g.entrada = g.entradas[0] || null; g.saida = g.saidas[0] || null;
   // (sem piso, como o TURBO solto, o BUMPER e a CAIXA: a caixa vem da peça)
-  if (!g.zonas.length && (g.turbos.length || (g.bumpers || []).length || (g.caixas || []).length || (g.saidasDePortal || []).length || (g.botoes || []).length || (g.portas || []).length)) {
-    const pts = g.turbos.flatMap((x) => x.poligono);
+  if (!g.zonas.length && (g.turbos.length || (g.bumpers || []).length || (g.caixas || []).length || (g.saidasDePortal || []).length || (g.botoes || []).length || (g.portas || []).length || (g.freios || []).length)) {
+    const pts = [...g.turbos, ...(g.freios || [])].flatMap((x) => x.poligono);
     for (const u of g.botoes || []) pts.push(...contornoDoBotao(u));
     for (const q of g.portas || []) pts.push(...contornoDaPorta({ ...q, eixo: [0, 1] }));
     for (const s of g.saidasDePortal || []) pts.push(...contornoDaSaidaDePortal(s));
@@ -669,6 +693,24 @@ export function geometriaDoBloco(tipo, params, quantas = 1000, larguraDeEntrada 
   if (cache.size > 400) cache.clear();
   cache.set(chave, g);
   return g;
+}
+const FREIO_LENTO = 20;   // (%: o FREIO até aqui, fechando o corredor, vira aviso)
+// O contorno da poça do FREIO (de 0 a L para a frente, W de largura): cantos bem redondos
+// e a borda ondulada, sempre por DENTRO do retângulo. Sem sorteio: igual em toda página
+export function contornoDaPoca(L, W) {
+  const m = Math.min(L, W), r = m * 0.42, a = L - 2 * r, b = W - 2 * r, q = (Math.PI * r) / 2, volta = 2 * (a + b) + 4 * q;
+  const n = Math.max(32, Math.min(110, Math.round(volta / 18))), o1 = Math.max(3, Math.min(14, Math.round(volta / 210))), o2 = o1 + 2, amp = Math.min(8, m * 0.05), pts = [];
+  // os 4 lados e os 4 cantos, na ordem: [comprimento, ponto e normal (para fora) em s]
+  const canto = (cx, cy, t0) => (s) => { const t = t0 + s / r; return [cx + Math.cos(t) * r, cy + Math.sin(t) * r, Math.cos(t), Math.sin(t)]; };
+  const partes = [[a, (s) => [r + s, -W / 2, 0, -1]], [q, canto(L - r, -W / 2 + r, -Math.PI / 2)], [b, (s) => [L, -W / 2 + r + s, 1, 0]], [q, canto(L - r, W / 2 - r, 0)],
+                  [a, (s) => [L - r - s, W / 2, 0, 1]], [q, canto(r, W / 2 - r, Math.PI / 2)], [b, (s) => [0, W / 2 - r - s, -1, 0]], [q, canto(r, -W / 2 + r, Math.PI)]];
+  for (let i = 0; i < n; i++) {
+    let s = (volta * i) / n, k = 0;
+    while (k < 7 && s > partes[k][0]) s -= partes[k++][0];
+    const [x, y, nx, ny] = partes[k][1](s), f = (i / n) * Math.PI * 2, d = amp * (1 + 0.6 * Math.sin(o1 * f + 1) + 0.4 * Math.sin(o2 * f));
+    pts.push([Number((x - nx * d).toFixed(2)), Number((y - ny * d).toFixed(2))]);
+  }
+  return pts;
 }
 // Os 4 cantos da CAIXA (centro, lado, angulo)
 export function cantosDaCaixa(c) {
@@ -811,7 +853,7 @@ export function montarPista(definicao, { quantas = 1000, lados = true, campo = 0
   if (finais.length > 1) erros.push({ texto: "Só pode haver uma chegada: o Final: Reta ou o Final: Arco.", bloco: finais[1].id });
   const pista = { nome: (definicao && definicao.nome) || "Pista", tema: (definicao && definicao.tema) || TEMA_DE_CIMA, modo: "cima",
                   jogo: definicao && typeof definicao.jogo === "string" ? definicao.jogo : null,   // (09/12: a versão em que foi feita — o rebote do BUMPER, ver versao.js)
-                  paredes: [], ladoDasParedes: [], blocoDaParede: [], blocoDoPiso: [], blocoDoPoste: [], blocoDoObstaculo: [], postes: [], zonas: [], pisos: [], obstaculos: [], turbos: [], rotores: [], canhoes: [], funis: [], bumpers: [], caixas: [], arco: null, blocos: [], caminho: [], portais: [], saidasDePortal: [], botoes: [], portas: [] };
+                  paredes: [], ladoDasParedes: [], blocoDaParede: [], blocoDoPiso: [], blocoDoPoste: [], blocoDoObstaculo: [], postes: [], zonas: [], pisos: [], obstaculos: [], turbos: [], rotores: [], canhoes: [], funis: [], bumpers: [], caixas: [], arco: null, blocos: [], caminho: [], portais: [], saidasDePortal: [], botoes: [], portas: [], barreiras: [], freios: [] };
   const info = new Map(), chaoDosBlocos = new Map();
   // As conexões de cada bloco e as LIGAÇÕES: uma saída exatamente numa entrada
   // de outro bloco ([quem sai, quem entra, saída, entrada])
@@ -885,8 +927,10 @@ export function montarPista(definicao, { quantas = 1000, lados = true, campo = 0
       pista.turbos.push(turbo);
       formas.push(turbo.poligono);
     }
+    for (const f of g.freios || []) { const fr = { ...f, poligono: f.poligono.map(P), origem: P(f.origem), angulo: f.angulo + T.angulo, bloco: b.id }; pista.freios.push(fr); formas.push(fr.poligono); }
     for (const u of g.bumpers || []) { const bu = { ...u, centro: P(u.centro), bloco: b.id }; pista.bumpers.push(bu); formas.push(contornoDoBumper(bu)); }
     for (const c of g.caixas || []) { const cx = { ...c, centro: P(c.centro), angulo: (c.angulo || 0) + T.angulo, bloco: b.id }; pista.caixas.push(cx); formas.push(cantosDaCaixa(cx)); }
+    for (const q of g.barreiras || []) pista.barreiras.push({ linha: [...P(q.linha.slice(0, 2)), ...P(q.linha.slice(2))], centro: P(q.centro), dir: D(q.dir), W: q.W, bloco: b.id });
     for (const r of g.rotores || []) pista.rotores.push({ ...r, centro: P(r.centro), bloco: b.id });
     for (const c of g.canhoes || []) pista.canhoes.push({ ...c, gatilho: [...P(c.gatilho.slice(0, 2)), ...P(c.gatilho.slice(2))], dir: D(c.dir), de: P(c.de), bloco: b.id });   // (bloco: só para o editor achar o canhão)
     for (const f of g.funis || []) pista.funis.push({ ...f, bloco: b.id, centro: P(f.centro), boca: P(f.boca), dir: D(f.dir), pinos: (f.pinos || []).map(([x, y, r]) => [...P([x, y]), r]) });
@@ -1012,6 +1056,15 @@ export function montarPista(definicao, { quantas = 1000, lados = true, campo = 0
       pista.cruzados.add(a.id); pista.cruzados.add(b.id);
     }
   }
+  // FREIO bem lento de ponta a ponta do corredor = aviso (não proíbe): atravessa a poça no
+  // meio dela; sobrou menos de uma bolinha de chão livre dos dois lados?
+  if (lados) for (const f of pista.freios) {
+    if (f.velocidade > FREIO_LENTO) continue;
+    const c = Math.cos(f.angulo), s = Math.sin(f.angulo), chao = (l) => { const x = f.origem[0] + c * f.comprimento / 2 - s * l, y = f.origem[1] + s * f.comprimento / 2 + c * l; return pista.pisos.some((q) => dentroDoPoligono(x, y, q)); };
+    if (!chao(0)) continue;
+    const livre = (l) => { const w = f.largura / 2 - 12; let k = 0; while (k < 24 && chao(l * (w + k))) k += 4; return k; };
+    if (livre(1) < 24 && livre(-1) < 24) avisos.push({ texto: "Freio lento na largura toda: pode formar fila.", bloco: f.bloco });
+  }
   pista.ladoDasParedes = lados ? ladosDasParedes(pista.paredes, pista.blocoDaParede, chaoDosBlocos) : null;
   return { ok: erros.length === 0, pista, erros, avisos, ligacoes, cruzados: pista.cruzados || new Set() };
 }
@@ -1028,7 +1081,7 @@ export function montarPista(definicao, { quantas = 1000, lados = true, campo = 0
 // Canhão, Funil 3D — ficam com as paredes delas; dentro de uma delas continua
 // sendo "um dentro do outro").
 // (03/12, pedido do usuário: "retas/curvas/ligações grudadas no Final abram por trás ou do lado dele": o Final também)
-export const BLOCOS_DO_ENCONTRO = new Set(["reta", "curva", "zigue", "funil", "salao", "salao_pinos", "bifurcacao", "divisao", "juncao", "ligacao", "turbo", "final", "arco"]);
+export const BLOCOS_DO_ENCONTRO = new Set(["reta", "curva", "zigue", "funil", "salao", "salao_pinos", "bifurcacao", "divisao", "juncao", "ligacao", "turbo", "final", "arco", "barreira"]);   // (barreira, 26/12: é uma reta; sem isto a parede dela fechava a pista que passa por cima)
 const MARGEM_DO_ENCONTRO = 10;
 const CELULA_DO_ENCONTRO = 400;
 function abrirEncontros(pista) {
