@@ -113,6 +113,8 @@ export class Tartaruga {
     this.portal = null;             // PORTAL AZUL: {linha, centro, dir, W} (física em fisica.js)
     this.saidasDePortal = [];       // PORTAL ROSA: {centro, dir, W} (física em fisica.js)
     this.botoes = [];               // BOTÃO (07/12): {centro, raio} — par da PORTA pelo número (física em fisica.js)
+    this.barreiras = [];            // BARREIRA (26/12): {linha, centro, dir, W} — só deixa passar para a frente (física em fisica.js)
+    this.freios = [];               // FREIO (26/12): {poligono, velocidade (%), origem, comprimento, largura, angulo} — a poça de piche (física em fisica.js)
     this.portas = [];               // PORTA (07/12): {centro, comprimento, lado} — escorrega quando o botão dela é apertado
   }
   get u() { return [Math.cos(this.t), Math.sin(this.t)]; }
@@ -994,6 +996,16 @@ export class Tartaruga {
     this.fecharBordas();
     return this;
   }
+  // ---------- BARREIRA (26/12, pedido do usuário) ----------
+  // Uma reta curta com o campo no meio: quem passa para a frente não volta. Vindo
+  // de outra largura, o campo fica depois do "S" (o comprimento total não muda).
+  barreira(L) {
+    const antes = Math.min(L, Math.max(L / 2, this.alvo ? this.alvo.L - this.alvo.feito : 0));
+    this.reta(antes);
+    this.barreiras.push({ linha: [...this.lado(this.p, -1), ...this.lado(this.p, 1)], centro: [...this.p], dir: this.u, W: this.W });
+    if (L - antes > 0.5) this.reta(L - antes);
+    return this;
+  }
   chegada() {
     if (this.alvo) this.reta(this.alvo.L - this.alvo.feito);
     this.linhaDeChegada = [...this.lado(this.p, -1), ...this.lado(this.p, 1)];
@@ -1023,7 +1035,7 @@ export class Tartaruga {
       limites: { x1: caixa.x1 - 400, y1: caixa.y1 - 400, x2: caixa.x2 + 400, y2: caixa.y2 + 400 },
       caminho: this.caminho, blocos: this.blocos,
       rotores: this.rotores, canhoes: this.canhoes, funis: this.funis, bumpers: this.bumpers, caixas: this.caixas, arco: this.arco, saidasExtras: this.saidasExtras,
-      portal: this.portal, saidasDePortal: this.saidasDePortal, botoes: this.botoes, portas: this.portas,
+      portal: this.portal, saidasDePortal: this.saidasDePortal, botoes: this.botoes, portas: this.portas, barreiras: this.barreiras, freios: this.freios,
     };
   }
 }
