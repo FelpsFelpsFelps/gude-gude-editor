@@ -23,8 +23,8 @@ import { abrirEditor, caminhosDaPista, desenharCanhaoSimples, desenharChaoDaPist
 import { ErroDeCodigo, TAMANHO_DO_AUTOR, TAMANHO_DO_NOME, codificar, lerPista, limparTexto } from "./codigo.js";
 import { VERSAO_DO_JOGO } from "./versao.js";
 import { distanciaNoCaminho, montarPista, podeTestar } from "./blocos.js";
-import { PASSO, RAIO, alturaDoQuique, alturaNoAr, criarSimulacao, largar, liberar, lugaresNoCheckpoint, passo } from "./fisica.js";
-import { VISUAL_PADRAO, criarDesenho, desenharBandeira, desenharBotoesEPortasSimples, desenharFaixasDaChegada, desenharFunilSimples, desenharPortaisSimples, desenharQuadro, desenharSoltosSimples, esquecerDesenhosProntos, paletaDoTema } from "./desenho.js";
+import { PASSO, RAIO, alturaDoQuique, alturaNoAr, criarSimulacao, largar, liberar, lugaresNoCheckpoint, medidorDeVelocidade, mostrarVelocidade, ninguemSaiDoLugar, passo, TEMPO_DO_TESTE } from "./fisica.js";
+import { VISUAL_PADRAO, criarDesenho, desenharBandeira, desenharBotoesEPortasSimples, desenharFaixasDaChegada, desenharFreiosSimples, desenharFunilSimples, desenharPortaisSimples, desenharQuadro, desenharSoltosSimples, esquecerDesenhosProntos, paletaDoTema } from "./desenho.js";
 import { CORES } from "./bolinhas.js";
 // (a física — Rapier, ~1,5 MB — só é baixada ao abrir o TESTE: o site abre mais rápido)
 let RAPIER = null;
@@ -94,6 +94,46 @@ function mostrarInicio(caixa, { nova, abrir }) {
   abrirCaixa.append(campo, abrirB, erro);
   inicio.append(aviso, botoes, abrirCaixa, linkDeFora(LINK_DO_FEEDBACK, "ext-feedback", "Abre o formulário de feedback", "Feedback ", icone("external-link")), el("p", "ext-versao", `GUDE GUDE v${VERSAO_DO_JOGO} • FELPS`));
   caixa.append(inicio);
+}
+
+// ---------- O TESTE COMPLETO (libera o Gerar código) ----------
+// (26/12, pedido do usuário: "só gerar o código CASO tenham testado a pista com 300
+// bolinhas DO COMEÇO AO FIM, sem checkpoints".) Vale quando larga do Começo com
+// BOLINHAS_DO_TESTE_COMPLETO ou mais, pelo menos uma chega e ninguém mais corre: todas
+// chegaram, caíram ou ficaram presas (na corrida o Apocalipse leva as presas). Qualquer
+// velocidade ou visual vale. Mexeu nos blocos = testar de novo (o tema e o nome não contam;
+// desfazer até a pista testada volta a valer). Só nesta página: o código não guarda isso.
+const BOLINHAS_DO_TESTE_COMPLETO = 300;
+const pistasTestadas = new Set();
+const assinaturaDaPista = (p) => JSON.stringify([p.blocos, p.jogo || null]);
+let aoTestarCompleto = null;
+function faltaTestar(pista, testar) {
+  if (pistasTestadas.has(assinaturaDaPista(pista))) return false;
+  aoTestarCompleto = testar;
+  $("falta-testar").hidden = false;
+  $("falta-testar-ok").focus();
+  return true;
+}
+$("falta-testar-ok").addEventListener("click", () => { $("falta-testar").hidden = true; if (aoTestarCompleto) aoTestarCompleto(); });
+$("falta-testar-voltar").addEventListener("click", () => { $("falta-testar").hidden = true; });
+$("falta-testar").addEventListener("keydown", (e) => { if (e.key === "Escape") $("falta-testar").hidden = true; });
+function mostrarFimDoTeste(texto, bom = false) {
+  const aviso = $("teste-fim");
+  aviso.textContent = texto; aviso.classList.toggle("bom", bom); aviso.hidden = !texto;
+}
+// (chamada a cada passo do teste; as presas, só 1 vez por segundo de corrida)
+function conferirTesteCompleto(sim) {
+  if (teste.acabou || !sim.largou || noCheckpoint()) return;
+  if (sim.chegaram.length + sim.sairam.length < sim.bolinhas.length && (sim.passos % 60 || !ninguemSaiDoLugar(sim))) return;
+  teste.acabou = true;
+  if (!sim.chegaram.length) mostrarFimDoTeste("Nenhuma bolinha chegou ao Final. Para gerar o código, pelo menos uma precisa chegar.");
+  else if (sim.bolinhas.length < BOLINHAS_DO_TESTE_COMPLETO) mostrarFimDoTeste(`O teste acabou. Para gerar o código, teste com ${BOLINHAS_DO_TESTE_COMPLETO} bolinhas ou mais.`);
+  else { pistasTestadas.add(assinaturaDaPista(teste.def)); mostrarFimDoTeste("Teste completo! Já dá para gerar o código.", true);
+    // (o teste aberto pelo Gerar código volta sozinho e já pede o nome e o autor, 1 s depois
+    // da última bolinha — pedido do usuário; saiu ou recomeçou antes = não abre)
+    const vez = teste.vez;
+    if (teste.def.completo) setTimeout(() => { if (vez === teste.vez && teste.rodando) { sairDoTeste(); $("ed-salvar").click(); } }, 1000);
+  }
 }
 
 // ---------- Gerar código ----------
@@ -190,15 +230,28 @@ async function carregarRapier(vez) {
   }
   await rapierPronto;
 }
-const teste = { sim: null, vez: 0, quadro: 0, pista: null, desenho: null, def: null, voltar: null, modo: "simples", acumulado: 0, ultimo: 0, cam: { x: 0, y: 0, zoom: 0.2 }, arraste: null };
+const teste = { sim: null, vez: 0, quadro: 0, pista: null, desenho: null, def: null, voltar: null, modo: "simples", velocidade: 1, acumulado: 0, ultimo: 0, cam: { x: 0, y: 0, zoom: 0.2 }, arraste: null };
 const tela = $("teste-tela");
 let ctx = tela.getContext("2d");
 window.testeDoEditor = teste;   // (para conferir nos testes: só leitura)
 // CHECKPOINT (01/12, igual ao do programa): com a bandeira do editor, o teste
-// começa nela (30 bolinhas) e as bandeiras Início/Checkpoint, antes de largar,
+// começa nela (500 bolinhas em fila, ou quantas a pessoa puser no campo; eram 30 até
+// 26/12) e as bandeiras Início/Checkpoint, antes de largar,
 // trocam onde começa; o teste roda também sem o Final. Parado até largar (lá não
 // há porteira segurando).
-const BOLINHAS_NO_CHECKPOINT = 30;
+// (o campo guarda um número para o Início e outro para o checkpoint; se não couberem
+// todas entre a bandeira e o Começo, ele mostra quantas couberam)
+const quantasPorLugar = { inicio: 300, checkpoint: 500 };   // (300 no Início: já vale como teste completo)
+let campoMostra = { lugar: "inicio", valor: 300 };
+function lerQuantas(campo, lugar) {
+  const v = Math.round(Number(campo.value));
+  if (v && v !== campoMostra.valor) quantasPorLugar[campoMostra.lugar] = Math.max(10, Math.min(1000, v));
+  return quantasPorLugar[lugar];
+}
+function mostrarQuantas(campo, lugar, valor) {
+  campo.value = valor; campoMostra = { lugar, valor };
+  campo.title = valor < quantasPorLugar[lugar] ? `Só cabem ${valor} entre este checkpoint e o Começo` : "";
+}
 const noCheckpoint = () => teste.comeco >= 0 && !!(teste.checkpoints || [])[teste.comeco];   // (comeco: -1 = Início; 0, 1, 2 = o checkpoint)
 function aoTestar(def, aoVoltar) {
   if (typeof globalThis.WebAssembly?.instantiate !== "function") return "este navegador não roda a física (sem WebAssembly). Abra o editor no Chrome ou no Safari.";
@@ -208,7 +261,9 @@ function aoTestar(def, aoVoltar) {
   teste.checkpoints = (Array.isArray(def.checkpoints) ? def.checkpoints : []).filter((q) => Array.isArray(q)).slice(0, 3)
     .sort((a, b) => distanciaNoCaminho(analise.pista, a) - distanciaNoCaminho(analise.pista, b));   // (na ordem da pista)
   teste.comeco = teste.checkpoints.length ? 0 : -1;
+  if (def.completo && lerQuantas($("teste-quantas"), "inicio") < BOLINHAS_DO_TESTE_COMPLETO) { quantasPorLugar.inicio = BOLINHAS_DO_TESTE_COMPLETO; mostrarQuantas($("teste-quantas"), "inicio", BOLINHAS_DO_TESTE_COMPLETO); }
   teste.erro = false;
+  velocidadeNoTeste(1);
   teste.aceitouLento = false;   // (cada teste novo confere a lentidão de novo)
   $("teste-externo").hidden = false;
   retomarAviso3d();
@@ -279,13 +334,11 @@ async function recomecar(manterCamera = false) {
 }
 function montarSimulacaoDoTeste(manterCamera) {
   if (teste.sim) { liberar(teste.sim); teste.sim = null; }
-  if (!noCheckpoint() && $("teste-quantas").disabled) { $("teste-quantas").disabled = false; $("teste-quantas").value = $("teste-quantas").dataset.antes || 200; }   // (voltou para o Início: o número de antes)
-  const quantas = noCheckpoint() ? BOLINHAS_NO_CHECKPOINT : Math.max(10, Math.min(1000, Math.round(Number($("teste-quantas").value) || 200)));
-  const campo = $("teste-quantas");
-  if (noCheckpoint()) { if (!campo.disabled) campo.dataset.antes = campo.value; campo.value = BOLINHAS_NO_CHECKPOINT; campo.disabled = true; }
-  else { if (campo.disabled) { campo.disabled = false; campo.value = campo.dataset.antes || 200; } campo.value = quantas; }
+  const campo = $("teste-quantas"), lugar = noCheckpoint() ? "checkpoint" : "inicio";
+  const quantas = lerQuantas(campo, lugar);
   const semente = 100000000 + Math.floor(Math.random() * 4194967295);
-  const lugares = noCheckpoint() ? lugaresNoCheckpoint(teste.pista, teste.checkpoints[teste.comeco], BOLINHAS_NO_CHECKPOINT) : null;
+  const lugares = noCheckpoint() ? lugaresNoCheckpoint(teste.pista, teste.checkpoints[teste.comeco], quantas) : null;
+  mostrarQuantas(campo, lugar, lugares ? lugares.length : quantas);
   const sim = criarSimulacao(RAPIER, teste.pista, { quantas, semente, lugares });
   if (lugares && lugares.length && !manterCamera) {   // (a câmera nas bolinhas do checkpoint)
     const xs = lugares.map((q) => q[0]), ys = lugares.map((q) => q[1]), topo = $("teste-barra").getBoundingClientRect().bottom + 10;
@@ -293,6 +346,7 @@ function montarSimulacaoDoTeste(manterCamera) {
     teste.cam.x = (Math.min(...xs) + Math.max(...xs)) / 2; teste.cam.y = (Math.min(...ys) + Math.max(...ys)) / 2 - (topo / 2) / teste.cam.zoom;
   }
   sim.bolinhas.forEach((b, i) => { b.skin = 1 + (i % 5); });   // (só as cores: sem imagens)
+  teste.acabou = false; mostrarFimDoTeste("");
   teste.sim = sim; teste.largou = false; teste.acumulado = 0; teste.ultimo = performance.now();
   $("teste-largar").disabled = false;
 }
@@ -300,7 +354,6 @@ function sairDoTeste() {
   teste.rodando = false;
   teste.vez++;
   cancelAnimationFrame(teste.quadro);
-  const campo = $("teste-quantas"); if (campo.disabled) { campo.disabled = false; campo.value = campo.dataset.antes || 200; }
   if (teste.sim) { liberar(teste.sim); teste.sim = null; }
   situacaoDoTeste("");
   $("teste-externo").hidden = true;
@@ -467,8 +520,16 @@ function pausarTeste(valor = !teste.pausado) {
   $("teste-pausada").hidden = !valor;
   posicionarAvisosDoTeste();
 }
+// VELOCIDADE (26/12): 1x, 2x, 4x e 8x — botões na barra ou teclas 1 a 4
+const VELOCIDADES = [1, 2, 4, 8], medidor = medidorDeVelocidade();
+function velocidadeNoTeste(valor) {
+  teste.velocidade = valor; medidor.zerar();
+  if (teste.lenta) lentaNoTeste(false);
+  for (const b of document.querySelectorAll("[data-velocidade]")) { const sim = Number(b.dataset.velocidade) === valor; b.classList.toggle("escolhido", sim); b.setAttribute("aria-pressed", sim); }
+}
+for (const b of document.querySelectorAll("[data-velocidade]")) b.addEventListener("click", () => velocidadeNoTeste(Number(b.dataset.velocidade)));
 function lentaNoTeste(valor = !teste.lenta) {
-  teste.lenta = valor;
+  teste.lenta = valor; medidor.zerar();
   document.querySelector('[data-teste="lenta"]').classList.toggle("ligado", valor);
   $("teste-lenta").hidden = !valor;
   posicionarAvisosDoTeste();
@@ -481,6 +542,7 @@ function posicionarAvisosDoTeste() {
   const aviso = $("teste-aviso-3d");
   if (!aviso.hidden) embaixo = Math.max(embaixo, aviso.getBoundingClientRect().bottom);
   $("teste-avisos").style.top = (embaixo + 10) + "px";
+  $("teste-ritmo").style.top = (embaixo + 10 + ($("teste-pausada").hidden && $("teste-lenta").hidden ? 0 : 56)) + "px";
 }
 $("botao-gaveta").addEventListener("click", () => { $("controles").hidden = !$("controles").hidden; });
 document.querySelector('[data-teste="pausar"]').addEventListener("click", () => pausarTeste());
@@ -494,6 +556,8 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault(); if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     if (teste.sim && !teste.sim.largou && !$("teste-largar").disabled) $("teste-largar").click(); else pausarTeste();
   }
+  else if (e.ctrlKey || e.metaKey || e.altKey) return;   // (26/12: Ctrl+C, Ctrl+V... são do navegador)
+  else if (/^[1-4]$/.test(e.key) && !(e.target instanceof Element && e.target.matches("input"))) velocidadeNoTeste(VELOCIDADES[e.key - 1]);
   else if (e.key === "c" || e.key === "C") lentaNoTeste();
   else if (e.key === "Tab") { e.preventDefault(); $("controles").hidden = !$("controles").hidden; }
   else if (e.key === "v" || e.key === "V" || e.key === "Home") verPistaToda();
@@ -505,14 +569,14 @@ function quadro(agora) {
   if (!teste.erro) try { conferirCanvasDoTeste(); desenharQuadroDoTeste(agora); } catch (e) { mostrarErroDoTeste(e, "desenhar a pista"); }
   if (teste.rodando) teste.quadro = requestAnimationFrame(quadro);
 }
-// (SEGURANÇA: se a física ficar MUITO lenta neste navegador — um quadro de
-// mais de 0,5 s ou ~0,15 s em média — o teste PAUSA sozinho, para a página
-// ficar livre, e pergunta: continuar devagar ou voltar ao editor)
+// (26/12, pedido do usuário: "um aviso ao invés de pausar só por travar um pouco": a
+// física lenta mostra o aviso e a velocidade de verdade (mostrarVelocidade). Só pausa
+// sozinho quando a página quase não responde: mais de 0,5 s por quadro EM MÉDIA)
 function medirLentidao(ms) {
   teste.lentidao = (teste.lentidao || 0) * 0.8 + ms * 0.2;
-  if (teste.aceitouLento || teste.pausado || !(ms > 500 || teste.lentidao > 150)) return;
+  if (teste.aceitouLento || teste.pausado || teste.lentidao < 500) return;
   pausarTeste(true); teste.pausouSozinho = true;
-  situacaoDoTeste("A física está muito lenta neste navegador, então o teste pausou.\nDiminua as bolinhas, ou abra o site no Chrome ou no Safari.", false,
+  situacaoDoTeste("A física está lenta demais neste navegador, então o teste pausou.\nDiminua as bolinhas, ou abra o site no Chrome ou no Safari.", false,
     [["Continuar devagar", "player-play", () => { teste.aceitouLento = true; teste.pausouSozinho = false; situacaoDoTeste(""); pausarTeste(false); }], VOLTAR]);
 }
 function desenharQuadroDoTeste(agora) {
@@ -522,10 +586,11 @@ function desenharQuadroDoTeste(agora) {
   }
   const sim = teste.sim;
   {
-    // passo fixo (como na corrida): até 4 passos por quadro
+    // passo fixo (como na corrida): até 4 passos por quadro (vezes a VELOCIDADE; antes de largar, sempre 1x)
+    const vezes = teste.lenta ? 0.2 : sim.largou ? teste.velocidade : 1;
     // (pausado: não anda; câmera lenta: 20% do tempo, como na corrida)
-    const dt = teste.pausado ? 0 : ((agora - teste.ultimo) / 1000) * (teste.lenta ? 0.2 : 1);
-    teste.acumulado = Math.min(teste.acumulado + dt, PASSO * 4);
+    const dt = teste.pausado ? 0 : ((agora - teste.ultimo) / 1000) * vezes;
+    teste.acumulado = Math.min(teste.acumulado + dt, PASSO * 4 * Math.max(1, vezes));
     teste.ultimo = agora;
     // (TEMPO MÁXIMO DA FÍSICA POR QUADRO, 02/12: num celular fraco cada passo
     // pode demorar muito; com até 4 por quadro a página travava — tela preta e
@@ -533,12 +598,15 @@ function desenharQuadroDoTeste(agora) {
     // lenta, mas a tela e os botões continuam respondendo. Os passos são os
     // mesmos, só mais devagar.)
     const inicio = performance.now();
+    let passos = 0;
     while (teste.acumulado >= PASSO) {
-      if (sim.largou || !noCheckpoint()) passo(sim);
-      teste.acumulado -= PASSO;
-      if (performance.now() - inicio > 25) { teste.acumulado = 0; break; }
+      if (sim.largou || !noCheckpoint()) { passo(sim); conferirTesteCompleto(sim); }
+      teste.acumulado -= PASSO; passos++;
+      if (performance.now() - inicio > TEMPO_DO_TESTE) { teste.acumulado = 0; break; }
     }
     medirLentidao(performance.now() - inicio);
+    if (teste.pausado || !sim.largou) medidor.zerar();
+    mostrarVelocidade(medidor.quadro(agora, passos), vezes, $("teste-real"), $("teste-lentidao"));
     const fracao = teste.acumulado / PASSO, dpr = Math.min(2, window.devicePixelRatio || 1);
     if (teste.modo === "3d") {
       try {
@@ -598,7 +666,8 @@ function desenharSimples(sim, fracao, dpr, agora) {
   else desenharChaoDaPista(ctx, caminhos, paleta);
   const segundos = agora / 1000;
   // (o turbo só aparece onde tem pista: recortado pelo chão — pedido do usuário, 30/11)
-  if (p.turbos.length) { ctx.save(); ctx.clip(caminhos.pisos); }
+  const noChao = p.turbos.length || p.freios.length;
+  if (noChao) { ctx.save(); ctx.clip(caminhos.pisos); }
   for (const t of p.turbos) {
     ctx.fillStyle = "rgba(245, 158, 11, 0.40)";
     ctx.beginPath(); t.poligono.forEach((q, i) => (i ? ctx.lineTo(...q) : ctx.moveTo(...q))); ctx.closePath(); ctx.fill();
@@ -608,7 +677,8 @@ function desenharSimples(sim, fracao, dpr, agora) {
     for (let x = 14 + ande - 40; x < t.comprimento - 18; x += 40) { if (x < 6) continue; ctx.beginPath(); ctx.moveTo(x, -12); ctx.lineTo(x + 14, 0); ctx.lineTo(x, 12); ctx.closePath(); ctx.fill(); }
     ctx.restore();
   }
-  if (p.turbos.length) ctx.restore();
+  desenharFreiosSimples(ctx, p);   // (o FREIO: por cima do turbo, como na corrida)
+  if (noChao) ctx.restore();
   if (camadas) ctx.drawImage(camadas.paredes, camadas.x, camadas.y, camadas.w, camadas.h);
   else desenharParedesDaPista(ctx, caminhos, paleta, 1.5 / cam.zoom);
   // BUMPER e CAIXA: a caixa só até quebrar; depois, os pedaços (como a física)
@@ -689,6 +759,7 @@ history.replaceState({ gude: "base" }, "");
 history.pushState({ gude: "guarda" }, "");
 window.addEventListener("popstate", () => {
   const ficar = () => history.pushState({ gude: "guarda" }, "");
+  if (!$("falta-testar").hidden) { $("falta-testar").hidden = true; ficar(); return; }
   if (!$("nomes-externo").hidden) { $("nomes-externo").hidden = true; ficar(); return; }
   if (!$("codigo-externo").hidden) { $("codigo-externo").hidden = true; ficar(); return; }
   if (!$("teste-externo").hidden) { sairDoTeste(); ficar(); return; }
@@ -696,6 +767,6 @@ window.addEventListener("popstate", () => {
   if (!$("ed-construcao").hidden) { $("ed-sair").click(); ficar(); return; }
   history.back();   // (no começo: sai do site de verdade)
 });
-abrirEditor({ externo: true, aoMostrarInicio: mostrarInicio, aoGerarCodigo: gerarCodigo, aoPedirNomes: pedirNomes, aoTestar, aoSair: () => {} });
+abrirEditor({ externo: true, aoMostrarInicio: mostrarInicio, aoGerarCodigo: gerarCodigo, aoPedirNomes: pedirNomes, faltaTestar, aoTestar, aoSair: () => {} });
 // fechar a página com mudança sem código gerado: o navegador pergunta antes
 window.addEventListener("beforeunload", (e) => { if (temMudancaSemCodigo()) { e.preventDefault(); e.returnValue = ""; } });
