@@ -27,7 +27,7 @@
 
 import { BLOCOS, GRUPOS, degrauDe, quantosDegraus, valorDoDegrau, TEMA_DE_CIMA, blocoNovo, conexoesDoBloco, dentroDoPoligono, emSequencia, encadear, encaixar,
          TAMANHO_DO_CAMPO, contornoDaPorta, contornoDaSaidaDePortal, geometriaDoBloco, montarPista, normalizarGiro, parametrosDoBloco, podeTestar, transformacao } from "./blocos.js";
-import { COR_DO_PORTAL, desenharBandeira, desenharBotoesEPortasSimples, desenharCanhaoDeCima, desenharFaixasDaChegada, desenharFunilSimples, desenharPistaPequena, desenharPortaisSimples, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
+import { COR_DO_PORTAL, desenharBandeira, desenharBotoesEPortasSimples, desenharCanhaoDeCima, desenharFaixasDaChegada, desenharFreiosSimples, desenharFunilSimples, desenharPistaPequena, desenharPortaisSimples, desenharSoltosSimples, paletaDoTema } from "./desenho.js";
 import { TEMAS } from "./temas.js";
 import { ELEVACAO_DO_CANHAO, RAIO, direcoesDaPista } from "./fisica.js";
 import { VERSAO_DO_JOGO } from "./versao.js";
@@ -265,7 +265,7 @@ function abrirDefinicao(def) {
   abrirConstrucao();
 }
 // O tema das PISTAS NOVAS (02/12, pedido do usuário: o Natal; as oficiais, as
-// salvas e as abertas por código continuam com o delas). Indisponível = Clássico.
+// salvas e as abertas por código continuam com o delas). Indisponível (o Natal, desde 26/12) = Clássico.
 const TEMA_DAS_PISTAS_NOVAS = "natal";
 function novaPista() {
   // VAZIA (pedido do usuário, 28/11): o COMEÇO e o FINAL vêm da barra de baixo
@@ -334,7 +334,7 @@ $("ed-sair").addEventListener("click", sairDaConstrucao);
 $("ed-nome").addEventListener("input", () => { if (rascunho && !rascunho.comunidade) { rascunho.nome = $("ed-nome").value; mostrarSituacao(); } });
 $("ed-autor-campo").addEventListener("input", () => { if (rascunho) { rascunho.autor = $("ed-autor-campo").value; mostrarSituacao(); } });
 $("ed-salvar").addEventListener("click", salvar);
-$("ed-testar").addEventListener("click", testar);
+$("ed-testar").addEventListener("click", () => testar());
 $("ed-setas").addEventListener("change", () => { prepararSetas(); });
 
 // CHECKPOINTS DO TESTE (01/12, pedidos do usuário: "um botão para arrastar um
@@ -405,7 +405,7 @@ function mostrarBotaoDaBandeira() {
   const n = checkpointsNoMundo().length;
   b.classList.toggle("aceso", n > 0);
   b.disabled = n >= MAXIMO_DE_CHECKPOINTS || !podeMexer();
-  b.title = n >= MAXIMO_DE_CHECKPOINTS ? `Já tem ${MAXIMO_DE_CHECKPOINTS} checkpoints: tire um (lixeira embaixo dele) para pôr outro` : "Checkpoint: arraste a bandeira até uma peça. No Testar, escolha começar dela (30 bolinhas)";
+  b.title = n >= MAXIMO_DE_CHECKPOINTS ? `Já tem ${MAXIMO_DE_CHECKPOINTS} checkpoints: tire um (lixeira embaixo dele) para pôr outro` : "Checkpoint: arraste a bandeira até uma peça. No Testar, escolha começar dela (500 bolinhas em fila)";
 }
 // (na tela: o pé do mastro de cada uma e a lixeira embaixo)
 const bandeirasNaTela = () => checkpointsNoMundo().map((p) => paraTela(p[0], p[1]));
@@ -474,7 +474,8 @@ function desenharCheckpoint() {
 }
 // TESTE: a pista como está AGORA (até sem salvar) roda nesta página, com
 // bolinhas de teste, sem falar com o programa (iniciarTeste em corrida.js)
-function testar() {
+// completo (editor externo): o teste que libera o código — do Começo, sem os checkpoints
+function testar(completo = false) {
   if (!rascunho || !aoTestar) return;
   rascunho.nome = $("ed-nome").value.replace(/\s+/g, " ").trim() || "Pista sem nome";
   reanalisar();
@@ -484,7 +485,7 @@ function testar() {
   arraste = null;
   $("editor").hidden = true;
   fecharTemas();
-  const copia = JSON.parse(JSON.stringify({ nome: rascunho.nome, tema: rascunho.tema, modo: "cima", blocos: rascunho.blocos, jogo: rascunho.jogo, checkpoints: checkpointsNoMundo() }));
+  const copia = JSON.parse(JSON.stringify({ nome: rascunho.nome, tema: rascunho.tema, modo: "cima", blocos: rascunho.blocos, jogo: rascunho.jogo, checkpoints: completo ? [] : checkpointsNoMundo(), completo }));
   const erro = aoTestar(copia, () => {
     $("editor").hidden = false;
     ajustarTela();
@@ -494,8 +495,9 @@ function testar() {
   // (recusou na hora: o próximo quadro do editor já estava marcado — pedir outro deixava dois ciclos)
   if (erro) { $("editor").hidden = false; recado(`Para testar: ${erro}`, "erro"); }
 }
+let salvando = false;   // (26/12: Ctrl+S repetido numa pista nova mandava dois pedidos sem id = duas pistas)
 async function salvar() {
-  if (!rascunho) return;
+  if (!rascunho || salvando) return;
   if (EXTERNO) { gerarCodigo(); return; }
   if (!podeMexer()) { recado(erroDoArquivo || "Tem uma corrida aberta: salve na seleção de pistas.", "erro"); return; }
   rascunho.nome = $("ed-nome").value.replace(/\s+/g, " ").trim();
@@ -504,13 +506,17 @@ async function salvar() {
   reanalisar();
   if (!analise.ok) { recado(`Não dá para salvar: ${contar(analise.erros.length, "problema", "problemas")}: clique na situação, em cima, para ver.`, "erro"); marcados.clear(); mostrarPainel(); return; }
   $("ed-salvar").disabled = true;
+  // (26/12: "salvo" é o que FOI MANDADO: o que mudou enquanto gravava continua "não salvo")
+  const mandado = rascunho, fotoMandada = foto();
+  salvando = true;
   const r = await enviar({ acao: "salvar", pista: { id: rascunho.id, nome: rascunho.nome, tema: rascunho.tema, modo: "cima", blocos: rascunho.blocos, jogo: rascunho.jogo } });
+  salvando = false;
   $("ed-salvar").disabled = false;
-  if (!rascunho) return;
+  if (rascunho !== mandado) { if (r.ok) buscarLista(); return; }   // (abriu outra pista enquanto gravava)
   if (r.ok) {
     rascunho.id = r.pista.id;
-    salvoComo = foto();
-    recado(`Pista "${rascunho.nome}" salva.`, "ok");
+    salvoComo = fotoMandada;
+    recado(`Pista "${r.pista.nome || rascunho.nome}" salva.`, "ok");
     buscarLista();
   } else recado(r.erro || "Não consegui salvar.", "erro");
   mostrarSituacao();
@@ -525,6 +531,8 @@ function gerarCodigo() {
   $("ed-nome").value = rascunho.nome;
   reanalisar();
   if (!analise.ok) { recado(`Ainda não dá: ${contar(analise.erros.length, "problema", "problemas")}: clique na situação, em cima, para ver.`, "erro"); marcados.clear(); mostrarPainel(); return; }
+  // (26/12, pedido do usuário: só gera a pista testada do Começo ao Final com 300 bolinhas)
+  if (opcoesExternas.faltaTestar && opcoesExternas.faltaTestar({ blocos: rascunho.blocos, jogo: rascunho.jogo }, () => testar(true))) return;
   opcoesExternas.aoPedirNomes({ nome: rascunho.nome, autor: rascunho.autor || "" }, (nome, autor) => {
     const erro = opcoesExternas.aoGerarCodigo({ nome, tema: rascunho.tema, modo: "cima", blocos: rascunho.blocos, jogo: rascunho.jogo }, autor);
     if (erro) return erro;   // (a janela mostra e continua aberta)
@@ -619,15 +627,17 @@ function voltarPara(f) {
   mostrarTema();
   mostrarPainel();
 }
+// (26/12: com o mouse ainda ARRASTANDO, desfazer ou apagar tirava a peça da mão e dava erro)
+const arrastandoPeca = () => !!arraste && (arraste.tipo === "mover" || arraste.tipo === "alca");
 function desfazer() {
-  if (!podeMexer()) return;
+  if (!podeMexer() || arrastandoPeca()) return;
   if (!historico.length) { recado("Nada para desfazer.", "aviso"); return; }
   refeitos.push(fotoAtual);
   voltarPara(historico.pop());
   recado("Desfeito (Ctrl+Y refaz).", "ok");
 }
 function refazer() {
-  if (!podeMexer()) return;
+  if (!podeMexer() || arrastandoPeca()) return;
   if (!refeitos.length) { recado("Nada para refazer.", "aviso"); return; }
   historico.push(fotoAtual);
   voltarPara(refeitos.pop());
@@ -1217,7 +1227,7 @@ function centralizar(b, x, y) {
 // dele (a regra de direção) e fica no meio do ponto; depois gira à vontade
 function alinharTurbo(b) {
   // (BUMPER e CAIXA: a peça fica com o centro no ponto, sem alinhar)
-  if (b.tipo !== "turbo_solto") { b.x = Math.round(b.x); b.y = Math.round(b.y); if (BLOCOS[b.tipo].semGiro) b.params.giro = 0; return; }
+  if (b.tipo !== "turbo_solto" && b.tipo !== "freio") { b.x = Math.round(b.x); b.y = Math.round(b.y); if (BLOCOS[b.tipo].semGiro) b.params.giro = 0; return; }
   const p = parametrosDoBloco(b.tipo, b.params), cx = b.x, cy = b.y;
   let ang = (b.params.giro * Math.PI) / 180;
   const d = analise && analise.pista ? direcaoDaPistaEm(cx, cy) : null;
@@ -1323,6 +1333,14 @@ function centroDe(ids) {
 function copiar(avisar = true) {
   const escolhidos = rascunho.blocos.filter((b) => marcados.has(b.id));
   if (!escolhidos.length) { if (avisar) recado("Escolha um ou mais blocos.", "aviso"); return false; }
+  // (26/12: a Porta sem o Botão, ou o Rosa sem um Azul, não existe: a cópia sumia calada.
+  // O par vai junto)
+  for (const b of [...escolhidos]) {
+    const par = ehPorta(b) ? (x) => ehBotao(x) && x.params.numero === b.params.numero : ehRosa(b) ? (x) => ehAzul(x) && x.params.canal === b.params.canal : null;
+    if (!par || escolhidos.some(par)) continue;
+    const x = rascunho.blocos.find(par);
+    if (x) escolhidos.push(x);
+  }
   copiados = JSON.parse(JSON.stringify(escolhidos));
   // (o MEIO de verdade dos blocos copiados, pela caixa deles — o x/y do bloco é a
   // entrada, na ponta: para o Colar ficar centralizado onde foi copiado)
@@ -1349,13 +1367,17 @@ function colar(deslocar = null) {
   }
   dx = naGrade(dx); dy = naGrade(dy);
   const novos = [];
-  let cheio = false;
+  let cheio = false, paresQueVem = 0;
   const canais = new Map(), tomados = new Set();   // (PORTAL: os colados ganham canais novos, mantendo quem ia junto)
   const numerosDeBotao = new Map(), botoesTomados = new Set();   // (BOTÃO + PORTA: números novos, o par junto)
   for (const b of copiados) {
     const def = BLOCOS[b.tipo];
     if (def.unico && rascunho.blocos.some((x) => BLOCOS[x.tipo] && BLOCOS[x.tipo].unico === def.unico)) continue;
-    if (!cabemMais()) { cheio = true; break; }
+    // (26/12: o Azul e o Botão trazem o par: sozinhos contam 2 — passava de 200)
+    const comPar = (ehAzul(b) && !canais.has(b.params.canal) && !copiados.some((x) => ehRosa(x) && x.params.canal === b.params.canal))
+      || (ehBotao(b) && !copiados.some((x) => ehPorta(x) && x.params.numero === b.params.numero));
+    if (rascunho.blocos.length + paresQueVem + (comPar ? 2 : 1) > MAXIMO_DE_BLOCOS) { cheio = true; break; }
+    if (comPar) paresQueVem++;
     const n = { ...JSON.parse(JSON.stringify(b)), id: novoId(), x: b.x + dx, y: b.y + dy };
     if (ehAzul(n) || ehRosa(n)) { if (!canais.has(n.params.canal)) { const c = canalLivre(tomados); tomados.add(c); canais.set(n.params.canal, c); } n.params.canal = canais.get(n.params.canal); }
     if (ehBotao(n) || ehPorta(n)) { if (!numerosDeBotao.has(n.params.numero)) { const c = numeroDeBotaoLivre(botoesTomados); botoesTomados.add(c); numerosDeBotao.set(n.params.numero, c); } n.params.numero = numerosDeBotao.get(n.params.numero); }
@@ -1492,13 +1514,17 @@ function gradeDoMouse(paredes) {
   });
   return grade;
 }
-// O bloco embaixo do ponto (o de cima, se dois se cruzam)
+// O bloco embaixo do ponto (o de cima, se dois se cruzam). Os SOLTOS (Bumper,
+// Caixa, Turbo, saída do Portal) ganham da pista, seja qual for a ordem em que entraram:
+// eles são desenhados em cima dela (26/12, aviso de quem usa o editor público:
+// pista colocada depois do Bumper, ele não dava mais para clicar)
 function blocoEm(wx, wy) {
   if (!analise || !analise.pista) return null;
   const p = analise.pista, blocos = p.blocos;
   let indice = indicesDoMouse.get(p);
   if (!indice) {
-    indice = { pequenos: blocos.filter((b) => ehBotao(b) || ehPorta(b)), grade: null };
+    indice = { pequenos: blocos.filter((b) => ehBotao(b) || ehPorta(b)), grade: null,
+               soltos: blocos.filter((b) => BLOCOS[b.tipo].solto), daPista: blocos.filter((b) => !BLOCOS[b.tipo].solto) };
     indicesDoMouse.set(p, indice);
   }
   // (BOTÃO e PORTA são pequenos: a área de pegar é MAIOR que eles — 16 px na tela
@@ -1516,8 +1542,8 @@ function blocoEm(wx, wy) {
       }
     }
     if (melhor !== null) return melhor; }
-  for (let k = blocos.length - 1; k >= 0; k--) {
-    const b = blocos[k];
+  for (const lista of [indice.soltos, indice.daPista]) for (let k = lista.length - 1; k >= 0; k--) {
+    const b = lista[k];
     if (wx < b.caixa.x1 - 20 || wx > b.caixa.x2 + 20 || wy < b.caixa.y1 - 20 || wy > b.caixa.y2 + 20) continue;
     if (b.formas.some((f) => dentroDoPoligono(wx, wy, f))) return b.id;
   }
@@ -1648,9 +1674,9 @@ function retanguloToca(b, x1, y1, x2, y2) {
 }
 // O que cada quadradinho muda em cada peça: comp (frente/trás), larg (cima/baixo),
 // tudo (peças redondas: qualquer um); cantos = comp + larg. As outras peças não têm.
-const CANTOS = { comeco: { comp: "comprimento" }, comeco_reto: { comp: "comprimento" }, reta: { comp: "comprimento", larg: "corredor" }, curva: { tudo: ["raio"] }, funil: { comp: "comprimento" },
+const CANTOS = { comeco: { comp: "comprimento" }, comeco_reto: { comp: "comprimento" }, reta: { comp: "comprimento", larg: "corredor" }, curva: { tudo: ["raio"] }, barreira: { comp: "comprimento", larg: "corredor" }, funil: { comp: "comprimento" },
                  salao: { comp: "comprimento", larg: "largura" }, salao_pinos: { comp: "comprimento", larg: "largura" }, bifurcacao: { comp: "comprimento" }, roleta: { tudo: ["raio"] }, canhao: { comp: "distancia" },
-                 turbo_solto: { comp: "comprimento", larg: "largura" }, bumper: { tudo: ["raio"] }, caixa: { tudo: ["lado"] },
+                 turbo_solto: { comp: "comprimento", larg: "largura" }, freio: { comp: "comprimento", larg: "largura" }, bumper: { tudo: ["raio"] }, caixa: { tudo: ["lado"] },
                  funil3d: { tudo: ["raio"] }, porta: { larg: "comprimento" } };   // (PORTA: o comprimento, 07/12)   // (o FUNIL 3D com o tamanho da bacia: 03/12, pedido do usuário)
 // QUADRADOS LARANJA NA ENTRADA E NA SAÍDA (03/12, pedido do usuário: "em todos os
 // blocos que têm entrada e saída, quadrados LARANJA para mexer neles sem precisar
@@ -2182,6 +2208,7 @@ function comecarPinca() {
     reanalisar();
   } else if (arraste && arraste.tipo === "alca") {
     for (const [id, f] of arraste.fotos) { const b = blocoPorId(id), v = JSON.parse(f); if (b) { b.x = v.x; b.y = v.y; b.params = v.params; } }
+    if (arraste.encaixes) manterEncaixes(arraste.ids, arraste.encaixes);   // (26/12: as encaixadas depois voltam junto)
     reanalisar();
   }
   arraste = null; tela.classList.remove("arrastando");
@@ -2953,7 +2980,10 @@ function recado(texto, tipo = "ok") {
 // ---------- Teclas ----------
 window.addEventListener("keydown", (e) => {
   if (!aberto || $("ed-construcao").hidden || $("editor").hidden || !rascunho) return;
-  const noCampo = e.target instanceof Element && e.target.matches("input, select, textarea");
+  // (26/12: uma BARRA ou uma CAIXINHA não é campo de texto: quem mexia nelas ficava sem
+  // Ctrl+Z, Delete, Q/E... até clicar no mapa. As setas, Home/End e o Espaço seguem delas)
+  const botaoDeValor = e.target instanceof Element && e.target.matches("input[type=range], input[type=checkbox]");
+  const noCampo = e.target instanceof Element && e.target.matches("input, select, textarea") && (!botaoDeValor || /^(Arrow|Home$|End$|Page| $)/.test(e.key));
   if (e.key === " " && !noCampo) { espacoApertado = true; e.preventDefault(); return; }
   if (noCampo) { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); salvar(); } return; }
   ancoraDasOpcoes = null;   // (tecla: Q/E, setas, Ctrl+Z... a peça pode ter mudado de lugar)
@@ -2963,11 +2993,11 @@ window.addEventListener("keydown", (e) => {
   else if (ctrl && t === "z" && !e.shiftKey) { e.preventDefault(); desfazer(); }
   else if (ctrl && (t === "y" || (t === "z" && e.shiftKey))) { e.preventDefault(); refazer(); }
   else if (ctrl && t === "c") { e.preventDefault(); copiar(); }
-  else if (ctrl && t === "x") { e.preventDefault(); recortar(); }
+  else if (ctrl && t === "x") { e.preventDefault(); if (!arrastandoPeca()) recortar(); }
   else if (ctrl && t === "v") { e.preventDefault(); colar(); }
   else if (ctrl && t === "d") { e.preventDefault(); duplicar(); }
   else if (ctrl && t === "a") { e.preventDefault(); marcados = new Set(rascunho.blocos.map((b) => b.id)); mostrarPainel(); }
-  else if (t === "delete" || t === "backspace") { e.preventDefault(); apagar(); }
+  else if (t === "delete" || t === "backspace") { e.preventDefault(); if (!arrastandoPeca()) apagar(); }
   else if (t === "escape") { marcados.clear(); mostrarPainel(); }
   else if (t === "q" || t === "e") { e.preventDefault(); girarSelecao(t === "q" ? -PASSO_DO_GIRO : PASSO_DO_GIRO); }
   else if (t.startsWith("arrow") && marcados.size && podeMexer()) {
@@ -3261,6 +3291,7 @@ function quadro(agora = performance.now()) {
       for (let x = 14 + ande - 40; x < t.comprimento - 18; x += 40) { if (x < 6) continue; ctx.beginPath(); ctx.moveTo(x, -12); ctx.lineTo(x + 14, 0); ctx.lineTo(x, 12); ctx.closePath(); ctx.fill(); }
       ctx.restore();
     }
+    desenharFreiosSimples(ctx, p);
     if (camadas) ctx.drawImage(camadas.paredes, camadas.x, camadas.y, camadas.w, camadas.h);
     else desenharParedesDaPista(ctx, caminhosDaPista(p), paleta, minimo);
     // BUMPER e CAIXA (com a área dos pedaços tracejada)

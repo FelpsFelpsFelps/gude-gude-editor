@@ -16,6 +16,7 @@
 
 import { BEIRADA, ELEVACAO_DO_CANHAO, ESPESSURA, ESCALA, PASSO, RAIO, alturaDoQuique, alturaNoAr, emCimaDoPiso, sorteador } from "./fisica.js";
 import { PORTAL } from "./tartaruga.js";
+import { dentroDoPoligono } from "./blocos.js";
 const TUNEL_DO_PORTAL = PORTAL.tunel;
 // CHOQUE NO AR, PARA VER (02/12, pedido do usuário: com 1000 bolinhas e 2
 // canhões se cruzando não dava para saber quem bateu e vai cair numa pista).
@@ -29,7 +30,7 @@ const TUNEL_DO_PORTAL = PORTAL.tunel;
 export const PUXAO_DA_BOCA = 0.25;
 const CHOQUE_DESTAQUES = 8, CHOQUE_ALFA_COMUNS = 0.7, CHOQUE_ADIANTE = 8;
 import { TEMAS, TEMA_PADRAO } from "./temas.js";
-import { adesivoDaSkin, adesivosDeImagem, brilhoDeSub, luzDaBolinha } from "./bolinhas.js";
+import { adesivoDaSkin, adesivosDeImagem, brilhoDeSub, luzDaBolinha, versaoDasSkins } from "./bolinhas.js";
 // ARTE EXTERNA (04/12, Test-Branch): imagens opcionais do artista no lugar do
 // desenho de código (ver cima/arte.js; sem imagem = o desenho de sempre)
 import { ARTE, arteDe, arteEscura, arteNoTamanho, padraoDaArte, versaoDaArte } from "./arte.js";
@@ -820,6 +821,7 @@ export function desenharQuadro(d, ctx, cam, w, h, dpr, sim, fracao, agora, antes
   alturaDoQuadro = RAIO * (pista.tamanhoDaBolinha || 1); raioDoQuadro = Math.max(alturaDoQuadro, (d.raioMinimo || 0) / z);
   ctx.setTransform(z, 0, 0, z, w / 2 - cam.x * z, h / 2 - cam.y * z);
   const vis = { x1: cam.x - w / 2 / z, y1: cam.y - h / 2 / z, x2: cam.x + w / 2 / z, y2: cam.y + h / 2 / z };
+  ajustarLimiteDeLadrilhos(d, z, w, h);
   const rec = recorteDaTela(d, vis);
   const [cx, cy] = alto(-v.plataforma);   // (o cenário está "plataforma" px abaixo)
   // DE LONGE, CHÃO LISO (01/12, pedido do usuário: com zoom out e seguindo uma
@@ -864,6 +866,8 @@ export function desenharQuadro(d, ctx, cam, w, h, dpr, sim, fracao, agora, antes
   if (queda) desenharCaidos(d, ctx, vis, sim, alto, fracao, queda, cam.zoom);
   if (d.direto || pula.size) desenharPlataforma(d, ctx, cam.zoom, pula, null);
   else desenharLadrilhos(d, ctx, z, dpr, vis);
+  bordaPorQuadro(d, ctx, vis, cam.zoom, alto);
+  riscosPorQuadro(d, ctx, vis, cam.zoom);
   if (queda && pista.contornos && queda.tremendo.length) adiantarOAnel(d, z, dpr, vis);
   if (queda) desenharQuedaDosBlocos(d, ctx, z, dpr, vis, sim, alto, fracao, queda, cam.zoom);
   // Quem cai pelo lado da FRENTE (o lado da lateral que a câmera vê) desce
@@ -876,6 +880,13 @@ export function desenharQuadro(d, ctx, cam, w, h, dpr, sim, fracao, agora, antes
     desenharTurbos(ctx, lista, agora, vis, d);
     if (tremorDoQuadro) for (const t of pista.turbos) if (tremorDoQuadro.has(t.bloco) && !(caidos && caidos.has(t.bloco))) comTremor(ctx, t.bloco, () => desenharTurbos(ctx, [t], agora, vis, d));
   }
+  if (pista.freios && pista.freios.length) {
+    const some = (f) => caidos && caidos.has(f.bloco), treme = (f) => tremorDoQuadro && tremorDoQuadro.has(f.bloco);
+    desenharFreios(ctx, pista.freios.filter((f) => !some(f) && !treme(f)), agora, vis, d, cam.zoom);
+    if (tremorDoQuadro) for (const f of pista.freios) if (treme(f) && !some(f)) comTremor(ctx, f.bloco, () => desenharFreios(ctx, [f], agora, vis, d, cam.zoom));
+    pisadasNoPiche(ctx, sim, fracao, vis);
+  }
+  if (pista.barreiras && pista.barreiras.length) desenharBarreiras(ctx, pista, sim, alto, (sim.passos || 0) + fracao, vis, "chao");
   for (const c of pista.canhoes || []) {
     if (caidos && caidos.has(c.bloco)) continue; const L = c.velocidade * 30 * c.duracao; desenharPouso(d, rec.perto(c.de[0] + c.dir[0] * L, c.de[1] + c.dir[1] * L, 400) ? ctx : pincelCego(ctx), c); }
   // PORTAL: o lado de trás do portão azul e a sombra do rosa (embaixo das bolinhas)
@@ -1059,6 +1070,7 @@ export function desenharQuadro(d, ctx, cam, w, h, dpr, sim, fracao, agora, antes
   desenharBumpers(ctx, pista, sim, d, alto, agoraNaFisica, vis, "topo");
   desenharCaixas(ctx, pista, sim, alto, vis, "topo", d);
   if (pista.portas && pista.portas.length) desenharPortas(ctx, pista, sim, alto, fracao, vis, "topo", !!d.numerosDosBotoes);
+  if (pista.barreiras && pista.barreiras.length) desenharBarreiras(ctx, pista, sim, alto, agoraNaFisica, vis, "topo");
   // (o BOTÃO NA PAREDE: chapado, visto de cima, por cima da parede e das bolinhas — 07/12)
   if (pista.botoes && pista.botoes.some((u) => u.naParede)) desenharBotoes(ctx, pista, sim, alto, agoraNaFisica, vis, d.visual.parede, !!d.numerosDosBotoes);
   if (sim.pedacos && sim.pedacos.length) desenharPedacos(ctx, sim, fracao, agoraNaFisica, alto, vis, d);
@@ -1193,6 +1205,7 @@ export function desenharQuadro(d, ctx, cam, w, h, dpr, sim, fracao, agora, antes
       ctx.globalAlpha = 1;
     }
     const escala = 1 + 0.35 * (arco / Math.max(1, b.voo.altura)), r = RAIO * escala;
+    b.noArX = x0 + ox; b.noArY = y0 + oy; b.noArR = r;   // (o aro de quem está sendo seguida: ver mostrarASeguida)
     const destaque = destaques.has(b), comum = !b.voo.livre && b.voo.canhao;
     if (destaque) {   // (o rastro de quem vai pousar: os últimos lugares, sumindo)
       const R = d.soltas.get(b).rastro;
@@ -1499,6 +1512,10 @@ function desenharPlataforma(d, ctx, zoom, pula, janela) {
   const indicesDasParedes = [];
   pista.paredes.forEach((q, i) => { if (fica(pista.blocoDaParede, i) && (!janela || perto(janela, q[0], q[1], q[2], q[3], f))) indicesDasParedes.push(i); });
   const paredes = filtra ? indicesDasParedes.map((i) => pista.paredes[i]) : pista.paredes;
+  // (BATALHA TOTAL: a parede da borda, só desenho — ver `bordaDesenhada` em arena.js)
+  // (nos ladrilhos, só na FOTO do anel de fora caindo; no resto ela é desenhada a cada
+  // quadro, por cima dos ladrilhos: ver `bordaPorQuadro`)
+  const borda = pista.borda && so !== undefined && so === pista.borda.id ? pista.borda.paredes : null;
   const obstaculos = filtra ? (pista.obstaculos || []).filter((_, i) => fica(pista.blocoDoObstaculo, i) && (!janela || perto(janela, d.caixasDosObstaculos[i].x1, d.caixasDosObstaculos[i].y1, d.caixasDosObstaculos[i].x2, d.caixasDosObstaculos[i].y2, f))) : pista.obstaculos;
   const postes = filtra ? (pista.postes || []).filter(([x, y, r], i) => fica(pista.blocoDoPoste, i) && (!janela || perto(janela, x - r, y - r, x + r, y + r, f))) : pista.postes || [];
   // A lateral da plataforma (a espessura, em degradê: mais escura embaixo),
@@ -1556,13 +1573,66 @@ function desenharPlataforma(d, ctx, zoom, pula, janela) {
     for (const [x, yy, r] of postes) { ctx.moveTo(x + ox + r, yy + oy); ctx.arc(x + ox, yy + oy, r, 0, Math.PI * 2); }
     ctx.fill();
   }
+  if (borda && borda.length && !pula.has("topo")) desenharBordaDaArena(ctx, d, borda, zoom, alto);
   if (!pula.has("topo")) desenharTopoDasParedes(ctx, d, paredes, obstaculos || []);
+}
+// A PAREDE DA BORDA DA ARENA (15/12, pedidos do usuário: a parede da corrida em volta do
+// mapa e, de longe, "mais desenhada": não fica mais fina que `BORDA_NA_TELA` px na tela).
+// De perto = a parede da corrida (a mesma largura, altura e cores). DESENHADA A CADA QUADRO
+// (15/12, relato do usuário: "fica flicando com o zoom indo e voltando" — nos ladrilhos a
+// grossura mínima mudava de um nível de zoom para o outro e ela PULAVA na troca; medido
+// na cópia: saltos de até 23 com a câmera parada). Só os pedaços na tela: ~5 traços
+function bordaPorQuadro(d, ctx, vis, zoom, alto) {
+  const b = d.pista.borda;
+  if (!b || (d.semBlocos && d.semBlocos.has(b.id))) return;
+  const m = (BORDA_NA_TELA.largura + BORDA_NA_TELA.altura * 2) / Math.max(0.0001, zoom) + 60;
+  const na = b.paredes.filter((q) => perto(vis, Math.min(q[0], q[2]), Math.min(q[1], q[3]), Math.max(q[0], q[2]), Math.max(q[1], q[3]), m));
+  if (na.length) desenharBordaDaArena(ctx, d, na, zoom, alto);
+}
+const BORDA_NA_TELA = { largura: 6, altura: 4 };
+// OS RISCOS DOS ANÉIS DE LONGE (16/12, decisão do usuário: "pode ser a cada quadro"): nos
+// ladrilhos eles têm a grossura FIXA (como tudo nas corridas: não pisca na troca de zoom);
+// quando de longe ficariam mais finos que `RISCO_NA_TELA` px, são desenhados de novo a cada
+// quadro, por cima, com essa grossura (só os do chão que ainda existe, só os na tela: até 9
+// círculos). De perto não desenha nada aqui (não passa por cima dos turbos e das caixas)
+const RISCO_NA_TELA = 1.6;
+function riscosPorQuadro(d, ctx, vis, zoom) {
+  const pista = d.pista;
+  if (!pista.riscos || !pista.contornos) return;
+  const w = RISCO_NA_TELA / Math.max(0.0001, zoom), pisos = chaoDaArena(d, d.semBlocos && d.semBlocos.size ? d.semBlocos : null);
+  if (!pisos.length) return;
+  const fora = Math.hypot(...pisos[0][0]);
+  const dx = Math.max(vis.x1, -vis.x2, 0), dy = Math.max(vis.y1, -vis.y2, 0), perto = Math.hypot(dx, dy) - w;
+  const longe = Math.hypot(Math.max(Math.abs(vis.x1), Math.abs(vis.x2)), Math.max(Math.abs(vis.y1), Math.abs(vis.y2))) + w;
+  let feito = false;
+  for (const r of pista.riscos) {
+    if (w <= r.largura || r.raio > fora - 1 || r.raio < perto || r.raio > longe) continue;
+    if (!feito) { ctx.save(); ctx.lineWidth = w; feito = true; }
+    ctx.strokeStyle = css(misturar(d.paleta.chao, PRETO, r.forca));
+    ctx.beginPath(); ctx.arc(0, 0, r.raio, 0, Math.PI * 2); ctx.stroke();
+  }
+  if (feito) ctx.restore();
+}
+function desenharBordaDaArena(ctx, d, paredes, zoom, alto) {
+  const { visual: v, paleta: p } = d, z = Math.max(0.0001, zoom);
+  const w = Math.max(v.larguraParede || ESPESSURA, BORDA_NA_TELA.largura / z), h = Math.max(v.parede, BORDA_NA_TELA.altura / z);
+  ctx.save();
+  ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.lineWidth = w;
+  for (let k = 0; k < 4; k++) {
+    const [ox, oy] = alto(h * k / 4);
+    ctx.strokeStyle = css(misturar(p.paredeLado, p.paredeTopo, k / 4 * 0.35));
+    caminhoDasParedes(ctx, paredes, ox, oy); ctx.stroke();
+  }
+  const [tx, ty] = alto(h);
+  ctx.strokeStyle = css(p.paredeTopo); caminhoDasParedes(ctx, paredes, tx, ty); ctx.stroke();
+  ctx.restore();
 }
 
 // AS FAIXAS E OS RISCOS DO CHÃO (14/12, pedidos do usuário; só na BATALHA TOTAL:
 // pista.riscos = [{ raio, largura, forca }] e pista.faixas = [{ de, ate, tom }]): o mapa
 // é um alvo — cada anel de um tom (mais claro, mais escuro), o centro bem mais escuro e um
-// risco da cor do chão, só que escuro, entre eles. Vão nos ladrilhos: nada por quadro
+// risco da cor do chão, só que escuro, entre eles. Vão nos ladrilhos (de longe, a grossura
+// mínima é desenhada a cada quadro: ver `riscosPorQuadro`)
 function desenharRiscos(ctx, pista, p, zoom, pisos, janela) {
   if (!pisos.length) return;
   // (o chão de agora: do contorno de fora — com a beirada — até o furo, se for um anel só)
@@ -1581,9 +1651,23 @@ function desenharRiscos(ctx, pista, p, zoom, pisos, janela) {
     ctx.beginPath(); ctx.arc(0, 0, ate, 0, Math.PI * 2); if (de > 0) { ctx.moveTo(de, 0); ctx.arc(0, 0, de, 0, Math.PI * 2, true); }
     ctx.fillStyle = f.tom > 0 ? css(BRANCO, f.tom) : css(PRETO, -f.tom); ctx.fill();
   }
+  // A RAMPA DA BORDA (15/12, pedido do usuário: a rampa da corrida em volta do mapa todo):
+  // a mesma sombra (RAMPA_VISUAL, "multiply"), só enquanto o anel de fora existe
+  const rampa = pista.rampa;
+  if (rampa && fora >= rampa.raio - 1 && rampa.raio + BEIRADA >= perto && rampa.raio - rampa.faixa <= longe) {
+    const { forca, curva, cor } = RAMPA_VISUAL, de = rampa.raio - rampa.faixa, ate = rampa.raio + BEIRADA;
+    const q = ctx.createRadialGradient(0, 0, de, 0, 0, ate);
+    for (let k = 0; k <= 8; k++) {
+      const t = k / 8, raio = de + t * (ate - de), e = Math.min(0.8, forca * Math.pow(Math.min(1, (raio - de) / rampa.faixa), curva));
+      q.addColorStop(t, `rgb(${cor.map((c) => Math.round(255 * (1 - e * c))).join(",")})`);
+    }
+    ctx.globalCompositeOperation = "multiply"; ctx.fillStyle = q;
+    ctx.beginPath(); ctx.arc(0, 0, ate, 0, Math.PI * 2); ctx.moveTo(de, 0); ctx.arc(0, 0, de, 0, Math.PI * 2, true); ctx.fill();
+    ctx.globalCompositeOperation = "source-over";
+  }
   for (const r of pista.riscos) {
     if (r.raio > fora - 1 || r.raio < dentro - 1 || r.raio < perto || r.raio > longe) continue;
-    ctx.lineWidth = Math.max(r.largura, 1.6 / zoom); ctx.strokeStyle = css(misturar(p.chao, PRETO, r.forca));
+    ctx.lineWidth = r.largura; ctx.strokeStyle = css(misturar(p.chao, PRETO, r.forca));
     ctx.beginPath(); ctx.arc(0, 0, r.raio, 0, Math.PI * 2); ctx.stroke();
   }
   ctx.restore();
@@ -1600,6 +1684,16 @@ function desenharRiscos(ctx, pista, p, zoom, pisos, janela) {
 const LADRILHO = 512, BORDA = 4, MAXIMO_DE_LADRILHOS = 96, NOVOS_POR_QUADRO = 2, ESPERA_DO_ZOOM = 120, TEMPO_DOS_LADRILHOS = 8;
 // zoom mudando menos que isto (log2: 0,02 ≈ 1,4%) a cada ESPERA_DO_ZOOM ms = "parado" (ex.: a pista toda do modo visual)
 const ZOOM_DEVAGAR = 0.02;
+// O LIMITE ACOMPANHA A TELA (26/12, medido): em 2560×1440 a tela + os vizinhos passam
+// de 96 em alguns zooms; cada ladrilho novo jogava fora um que ainda ia ser usado, e
+// eles eram refeitos SEM PARAR com a câmera parada. Em 1080p continua 96 (a conta dá
+// pouco mais, e só pesa se a pista encher a tela). Só cresce: dar zoom não joga fora.
+const SOBRA_DE_LADRILHOS = 16, TETO_DE_LADRILHOS = 320;   // (~1 MB cada)
+function ajustarLimiteDeLadrilhos(d, z, w, h) {
+  const tam = LADRILHO * z / 2 ** Math.max(-7, Math.min(4, Math.ceil(Math.log2(z) - 1e-6)));   // (px de um ladrilho na tela)
+  const cabem = (Math.ceil(w / tam) + 3) * (Math.ceil(h / tam) + 3) + SOBRA_DE_LADRILHOS;   // (+1 cortado e +1 vizinho de cada lado)
+  d.maximoDeLadrilhos = Math.min(TETO_DE_LADRILHOS, Math.max(d.maximoDeLadrilhos || MAXIMO_DE_LADRILHOS, cabem));
+}
 const TELAS_LIVRES = 8;   // (telas de ladrilho guardadas para reaproveitar; ver ladrilho)
 function ladrilho(d, k, i, j, dpr, fazer) {
   const chave = `${k}|${i}|${j}`, m = d.ladrilhos, fixos = d.ladrilhosFixos;
@@ -1620,7 +1714,7 @@ function ladrilho(d, k, i, j, dpr, fazer) {
   if (!fazer) return null;
   t = pintarLadrilho(d, k, i, j, dpr);
   m.set(chave, t);
-  while (m.size > MAXIMO_DE_LADRILHOS) { const k0 = m.keys().next().value, velho = m.get(k0); m.delete(k0); saindo.push(velho.canvas); }
+  while (m.size > (d.maximoDeLadrilhos || MAXIMO_DE_LADRILHOS)) { const k0 = m.keys().next().value, velho = m.get(k0); m.delete(k0); saindo.push(velho.canvas); }
   return t;
 }
 function pintarLadrilho(d, k, i, j, dpr) {
@@ -2133,7 +2227,7 @@ const GIROS = 128;
 function atlasDasBolinhas(d, z) {
   const s = Math.ceil(RAIO * 2 * z) + 2;
   if (s > 48) return null;
-  const chave = `${s}|${Object.keys(adesivosDeImagem).sort().join(",")}`;
+  const chave = `${s}|${versaoDasSkins}|${Object.keys(adesivosDeImagem).sort().join(",")}`;
   if (d.atlas && d.atlas.chave === chave) return d.atlas;
   const colunas = 16, linhas = GIROS / colunas, skins = [1, 2, 3, 4, 5], r = RAIO * z;
   const c = document.createElement("canvas");
@@ -2194,6 +2288,12 @@ const PIXELS_DOS_TURBOS = 16e6;
 // fica o desenho que já tem, esticado; parado, no máximo TURBOS_POR_QUADRO refeitos
 // por quadro; e cada fase da luz só é feita quando aparece)
 const TURBOS_POR_QUADRO = 3;
+// (16/12, relato do usuário: "os turbos demoram para atualizar, o zoom faz eles ficarem meio
+// borrados" — medido na cópia, zoom contínuo para perto: esticados até 6,85× por ~0,9 s.
+// Agora, MESMO com o zoom mexendo, o que já está esticado mais de `ESTICA_NO_MAXIMO` é
+// refeito, `TURBOS_MEXENDO` por quadro; afastando, o desenho encolhe e não borra: fica)
+const ESTICA_NO_MAXIMO = 1.5, TURBOS_MEXENDO = 3;
+const DEGRAUS_DA_ESTICADA = Math.ceil(Math.log(ESTICA_NO_MAXIMO) / Math.log(DEGRAU_DO_ZOOM_DO_TURBO));
 function turboNoChao(ctx, t, agora, d) {
   const T = ctx.getTransform();
   if (Math.abs(T.b) > 1e-6 || Math.abs(T.c) > 1e-6 || !(T.a > 0)) return false;   // (a câmera não gira; se girar, o desenho antigo)
@@ -2213,11 +2313,12 @@ function turboNoChao(ctx, t, agora, d) {
   if (d.quadroDosFeitos !== d.inicioDoQuadro) { d.quadroDosFeitos = d.inicioDoQuadro; d.turbosFeitos = 0; }
   if (e && e.kz !== kz) {
     const mexendo = performance.now() - (d.zoomMexeuEm || 0) < ESPERA_DO_ZOOM;
-    if (!mexendo && d.turbosFeitos < TURBOS_POR_QUADRO) { d.pixelsDosTurbos -= e.pixels; d.turbosGuardados.delete(t); e = null; }
+    const esticado = kz - e.kz >= DEGRAUS_DA_ESTICADA;
+    if (mexendo ? esticado && d.turbosFeitos < TURBOS_MEXENDO : d.turbosFeitos < TURBOS_POR_QUADRO) { d.pixelsDosTurbos -= e.pixels; d.turbosGuardados.delete(t); e = null; }
   }
   if (!e) {
     d.turbosFeitos++;
-    e = { kz, esc, Wc, Hc, bx, by, pixels: Wc * Hc * TURBO_LUZ.fases, fases: [] };
+    e = { kz, esc, Wc, Hc, bx, by, pixels: Wc * Hc * (t.poligono && t.velocidade ? 1 : TURBO_LUZ.fases), fases: [] };
     d.pixelsDosTurbos += e.pixels;
     // (o teto: sai o que foi usado há mais tempo — o Map guarda na ordem de uso)
     // (nunca sai um que foi usado NESTE quadro: bem de perto, os da tela podem passar do
@@ -2226,7 +2327,7 @@ function turboNoChao(ctx, t, agora, d) {
   } else d.turbosGuardados.delete(t);
   e.quadro = d.quadroDosTurbos;
   d.turbosGuardados.set(t, e);   // (vai para o fim: o mais recente)
-  const f = faseDoTurbo(agora);
+  const f = t.velocidade ? 0 : faseDoTurbo(agora);   // (o FREIO tem um desenho só)
   if (!e.fases[f]) {   // (a fase da luz só é feita quando aparece)
     const c = document.createElement("canvas"); c.width = e.Wc; c.height = e.Hc;
     const g = c.getContext("2d");
@@ -2245,7 +2346,7 @@ function pintarTurboNoChao(g, t, d, fase) {
   g.save();
   caminhoDosPisos(g, d.pisos.filter((_, i) => perto(caixa, d.caixasDosPisos[i].x1, d.caixasDosPisos[i].y1, d.caixasDosPisos[i].x2, d.caixasDosPisos[i].y2)));
   g.clip();
-  desenharUmTurbo(g, t, 0, fase, d.arte);
+  if (t.velocidade) desenharPoca(g, t); else desenharUmTurbo(g, t, 0, fase, d.arte);
   g.restore();
   const paredes = (d.pista.paredes || []).filter(([a1, b1, a2, b2]) => perto(caixa, a1, b1, a2, b2));
   if (paredes.length) {
@@ -2367,6 +2468,120 @@ function desenharBumpers(ctx, pista, sim, d, alto, agora, vis, parte) {
     ctx.fillStyle = "rgba(255, 255, 255, 0.85)"; ctx.beginPath(); ctx.arc(cx, cy, R * 0.18 * k, 0, Math.PI * 2); ctx.fill();
   }));
 }
+// FREIO (26/12, aprovado na prévia pelo usuário): a POÇA DE PICHE — preta, de borda
+// ondulada, com um brilho. Só no chão e guardada pronta, igual ao Turbo (turboNoChao); por
+// quadro, só as bolhas (poucas) e o piche em volta de quem está dentro
+function desenharPoca(g, f) {
+  const L = f.comprimento, W = f.largura, m = Math.min(L, W);
+  const contorno = (k) => {   // (k px para dentro, puxando cada ponto para o meio)
+    const c = Math.cos(f.angulo), s = Math.sin(f.angulo), fx = 1 - (2 * k) / L, fy = 1 - (2 * k) / W;
+    const pts = f.poligono.map(([x, y]) => { const dx = x - f.origem[0], dy = y - f.origem[1], u = L / 2 + (dx * c + dy * s - L / 2) * fx, v = (-dx * s + dy * c) * fy; return [f.origem[0] + u * c - v * s, f.origem[1] + u * s + v * c]; });
+    // (curva passando pelo meio de cada lado: a borda fica lisa mesmo de perto)
+    const n = pts.length, meio = (i) => [(pts[i % n][0] + pts[(i + 1) % n][0]) / 2, (pts[i % n][1] + pts[(i + 1) % n][1]) / 2];
+    g.beginPath(); g.moveTo(...meio(0)); for (let i = 1; i <= n; i++) g.quadraticCurveTo(...pts[i % n], ...meio(i)); g.closePath();
+  };
+  g.save(); g.lineJoin = "round"; g.lineCap = "round";
+  contorno(0); g.lineWidth = 5; g.strokeStyle = "rgba(0, 0, 0, 0.28)"; g.stroke(); g.fillStyle = "#17151a"; g.fill();
+  contorno(Math.min(10, m * 0.09)); g.fillStyle = "#24212a"; g.fill();
+  // o brilho: um risco comprido e um pingo, perto da borda de cima da tela
+  const cima = Math.cos(f.angulo) >= 0 ? -1 : 1, v = cima * W * 0.3, ini = cima < 0 ? L / 2 - Math.min(L * 0.3, 150) : L / 2 + Math.min(L * 0.3, 150), dir = cima < 0 ? 1 : -1, r = Math.min(L * 0.32, 130);
+  g.translate(...f.origem); g.rotate(f.angulo);
+  g.strokeStyle = "rgba(190, 184, 210, 0.38)"; g.lineWidth = Math.max(2.5, Math.min(6, m * 0.04));
+  g.beginPath(); g.moveTo(ini, v); g.quadraticCurveTo(ini + (dir * r) / 2, v + cima * W * 0.06, ini + dir * r, v); g.moveTo(ini + dir * (r + 16), v); g.lineTo(ini + dir * (r + 21), v); g.stroke();
+  g.restore();
+}
+// os lugares das bolhas de uma poça: dentro dela e longe das paredes (feito uma vez)
+const BOLHAS_DO_FREIO = new WeakMap();
+function bolhasDaPoca(f, pista) {
+  let lista = BOLHAS_DO_FREIO.get(f);
+  if (lista) return lista;
+  lista = [];
+  const n = Math.max(3, Math.min(14, Math.round((f.comprimento * f.largura) / 5500))), c = Math.cos(f.angulo), s = Math.sin(f.angulo);
+  for (let i = 0; i < n; i++) {
+    const u = f.comprimento * (0.12 + 0.76 * ((i * 0.7549 + 0.2) % 1)), v = f.largura * 0.7 * (((i * 0.5698 + 0.55) % 1) - 0.5);
+    const x = f.origem[0] + u * c - v * s, y = f.origem[1] + u * s + v * c;
+    if (pista.pisos.some((q) => dentroDoPoligono(x, y, q)) && !pista.paredes.some((w) => pertoDaParede(x, y, w, 22))) lista.push([x, y, (i * 0.37) % 1, 0.8 + ((i * 0.53) % 1) * 0.5]);
+  }
+  BOLHAS_DO_FREIO.set(f, lista);
+  return lista;
+}
+const pertoDaParede = (x, y, [x1, y1, x2, y2], r) => { const dx = x2 - x1, dy = y2 - y1, t = Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(x - x1 - t * dx, y - y1 - t * dy) < r; };
+function desenharFreios(ctx, lista, agora, vis, d, zoom) {
+  for (const f of lista) {
+    const [x, y] = f.origem, m = f.comprimento + f.largura;
+    if (x + m < vis.x1 || x - m > vis.x2 || y + m < vis.y1 || y - m > vis.y2) continue;
+    if (!(d && d.pisos && ctx.canvas && ctx.getTransform && turboNoChao(ctx, f, agora, d))) desenharPoca(ctx, f);
+    if (zoom < 0.3) continue;   // (de longe as bolhas nem aparecem)
+    ctx.lineWidth = 1.6;
+    for (const [bx, by, fase, r] of bolhasDaPoca(f, d.pista)) {
+      const k = (agora / 3200 + fase) % 1;
+      ctx.strokeStyle = `rgba(165, 158, 185, ${(0.6 * (1 - k)).toFixed(2)})`; ctx.beginPath(); ctx.arc(bx, by, (2 + k * 7) * r, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+}
+// o piche em volta de quem está na poça (um desenho só para todas)
+function pisadasNoPiche(ctx, sim, fracao, vis) {
+  let tem = false;
+  for (const b of sim.bolinhas) {
+    if (!b.viva || !b.noFreio || b.voo) continue;
+    const x = b.ax + (b.x - b.ax) * fracao, y = b.ay + (b.y - b.ay) * fracao;
+    if (x < vis.x1 || x > vis.x2 || y < vis.y1 || y > vis.y2) continue;
+    if (!tem) { tem = true; ctx.beginPath(); }
+    ctx.moveTo(x + RAIO + 3.5, y); ctx.arc(x, y, RAIO + 3.5, 0, Math.PI * 2);
+  }
+  if (tem) { ctx.fillStyle = "#0c0b0e"; ctx.fill(); }
+}
+// o FREIO visto de cima (editor, miniaturas e o teste 2D do editor público)
+export function desenharFreiosSimples(g, p) { for (const f of p.freios || []) desenharPoca(g, f); }
+// BARREIRA (26/12, o desenho C escolhido pelo usuário): a CORTINA DE LUZ — faixas
+// azul-claras no chão, cada vez mais fortes até a linha branca do campo — e, por
+// cima das bolinhas, a cortina baixa e transparente; quem tenta voltar acende um
+// clarão curto onde bateu. Só cores lisas (sem degradê nem sombra): leve por quadro.
+const FAIXAS_DA_BARREIRA = 6, FUNDO_DA_BARREIRA = 48, CLARAO_DA_BARREIRA = 27;   // (px antes da linha; passos do clarão)
+const COR_DA_BARREIRA = "120, 230, 255";
+function faixasDaBarreira(g, fundo, meia) {
+  const f = fundo / FAIXAS_DA_BARREIRA;
+  for (let k = 0; k < FAIXAS_DA_BARREIRA; k++) { g.fillStyle = `rgba(${COR_DA_BARREIRA}, ${0.08 + k * 0.11})`; g.fillRect(-fundo + k * f, -meia, f, meia * 2); }
+}
+function desenharBarreiras(ctx, pista, sim, alto, agora, vis, parte) {
+  pista.barreiras.forEach((q, i) => {
+    const est = sim.barreiras && sim.barreiras[i], M = q.W / 2 + 80, [x, y] = q.centro;
+    if ((est && est.caiu) || x + M < vis.x1 || x - M > vis.x2 || y + M < vis.y1 || y - M > vis.y2) return;
+    comTremor(ctx, q.bloco, () => {
+      const [ux, uy] = q.dir, h = q.W / 2 - ESPESSURA / 2;
+      if (parte === "chao") {
+        ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(uy, ux));
+        faixasDaBarreira(ctx, FUNDO_DA_BARREIRA, h);
+        ctx.fillStyle = "#d8f8ff"; ctx.fillRect(-1.5, -h, 3, h * 2);
+        ctx.restore();
+        return;
+      }
+      const [ox, oy] = alto(ALTURA_DAS_PECAS), ponto = (l) => [x - uy * l, y + ux * l], a = ponto(-h), b = ponto(h);
+      ctx.fillStyle = `rgba(${COR_DA_BARREIRA}, 0.3)`;
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(b[0] + ox, b[1] + oy); ctx.lineTo(a[0] + ox, a[1] + oy); ctx.closePath(); ctx.fill();
+      ctx.lineCap = "round"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(216, 248, 255, 0.95)";
+      ctx.beginPath(); ctx.moveTo(a[0] + ox, a[1] + oy); ctx.lineTo(b[0] + ox, b[1] + oy); ctx.stroke();
+      for (const t of est ? est.batidas : []) {
+        const k = (agora - t.passo) / CLARAO_DA_BARREIRA;
+        if (k < 0 || k >= 1) continue;
+        const p = ponto(Math.max(-h, t.lado - 22)), r = ponto(Math.min(h, t.lado + 22));
+        ctx.lineWidth = 8; ctx.strokeStyle = `rgba(255, 255, 255, ${0.9 * (1 - k)})`;
+        ctx.beginPath(); ctx.moveTo(p[0] + ox * 0.5, p[1] + oy * 0.5); ctx.lineTo(r[0] + ox * 0.5, r[1] + oy * 0.5); ctx.stroke();
+      }
+    });
+  });
+}
+// a mesma, vista de cima (editor, miniaturas e o teste 2D do editor público)
+function desenharBarreirasSimples(g, p, z, sim) {
+  (p.barreiras || []).forEach((q, i) => {
+    if (sim && sim.barreiras && sim.barreiras[i] && sim.barreiras[i].caiu) return;
+    const h = q.W / 2 - ESPESSURA / 2, e = Math.max(4, 2.5 / z);
+    g.save(); g.translate(q.centro[0], q.centro[1]); g.rotate(Math.atan2(q.dir[1], q.dir[0]));
+    faixasDaBarreira(g, FUNDO_DA_BARREIRA, h);
+    g.fillStyle = "#d8f8ff"; g.fillRect(-e / 2, -h, e, h * 2);
+    g.restore();
+  });
+}
 // BOTÃO + PORTA (07/12, esboço aprovado pelo usuário): os dois em ÂMBAR (o azul e
 // o rosa são do Portal). O botão é um disco baixo com o número: aceso (com
 // brilho) até ser apertado; apertado, afunda e fica escuro, com uma onda de luz
@@ -2452,6 +2667,7 @@ function desenharPortas(ctx, pista, sim, alto, fracao, vis, parte, comNumero = f
 // público): o botão âmbar com o número e a porta âmbar (no teste, com a
 // posição da física: sim e fracao)
 export function desenharBotoesEPortasSimples(g, p, z, sim = null, fracao = 0) {
+  desenharBarreirasSimples(g, p, z, sim);
   (p.portas || []).forEach((q, i) => {
     const est = sim && sim.portas && sim.portas[i];
     if (est && est.caiu) return;
@@ -2910,6 +3126,7 @@ function desenharMiniatura(g, p, paleta, z) {
   g.fill(); g.stroke();
   g.fillStyle = "rgba(245, 158, 11, 0.6)";
   for (const t of p.turbos || []) { g.beginPath(); t.poligono.forEach((q, i) => (i ? g.lineTo(...q) : g.moveTo(...q))); g.closePath(); g.fill(); }
+  desenharFreiosSimples(g, p);
   g.strokeStyle = css(paleta.paredeTopo); g.lineWidth = Math.max(10, 2 / z); g.lineCap = "round";
   g.beginPath();
   for (const [x1, y1, x2, y2] of p.paredes) { g.moveTo(x1, y1); g.lineTo(x2, y2); }
@@ -2972,7 +3189,7 @@ function desenharMiniatura(g, p, paleta, z) {
 let TELA_DO_CANHAO = null;
 // (14/12: a placa de vídeo caiu e o navegador devolveu as telas VAZIAS: os
 // desenhos guardados aqui são refeitos na próxima vez que forem usados)
-export function esquecerDesenhosProntos() { PADROES_DAS_LISTRAS.clear(); TELA_DO_CANHAO = camadaDaRampa = camadaDoChao = camadaDasPontas = null; }
+export function esquecerDesenhosProntos() { PADROES_DAS_LISTRAS.clear(); TELA_DO_CANHAO = camadaDaRampa = camadaDoChao = camadaDasPontas = marcasDoPouso.c = null; }
 let canhoesNaTela = 0;   // (quantos canhões estão perto da tela neste quadro; ver superAmostrar)
 // (01/12: o usuário não viu diferença nenhuma — o 2× desligou SEMPRE; para religar
 // com poucos canhões, ponha aqui a partir de quantos canhões ele desliga, ex.: 2)

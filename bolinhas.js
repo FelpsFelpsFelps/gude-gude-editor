@@ -88,17 +88,23 @@ brilhoDeSub.addEventListener("contextrestored", () => { const cor = corDoBrilhoD
 // "skins": skin → "arquivo?v=versão"; só leitura, não muda nada na corrida)
 const TAMANHO_DO_ADESIVO_COM_IMAGEM = 128;
 export const adesivosDeImagem = {};
+// (26/12) muda a cada imagem trocada ou tirada: o atlas das bolinhas (desenho.js) se
+// refaz na hora — antes a imagem nova só aparecia quando o zoom mudava
+export let versaoDasSkins = 0;
 function adesivoDaImagem(imagem) {
+  versaoDasSkins++;
   const c = document.createElement("canvas");
   c.width = c.height = TAMANHO_DO_ADESIVO_COM_IMAGEM;
   const g = c.getContext("2d"), r = TAMANHO_DO_ADESIVO_COM_IMAGEM / 2;
   const lado = Math.min(imagem.naturalWidth, imagem.naturalHeight);
-  g.save();
-  g.beginPath(); g.arc(r, r, r - 1, 0, Math.PI * 2); g.clip();
-  g.fillStyle = FUNDO_DA_SKIN; g.fillRect(0, 0, c.width, c.height);
-  g.imageSmoothingQuality = "high";
-  g.drawImage(imagem, (imagem.naturalWidth - lado) / 2, (imagem.naturalHeight - lado) / 2, lado, lado, 0, 0, c.width, c.height);
-  g.restore();
+  pintarSempre(c, () => {
+    g.save();
+    g.beginPath(); g.arc(r, r, r - 1, 0, Math.PI * 2); g.clip();
+    g.fillStyle = FUNDO_DA_SKIN; g.fillRect(0, 0, c.width, c.height);
+    g.imageSmoothingQuality = "high";
+    g.drawImage(imagem, (imagem.naturalWidth - lado) / 2, (imagem.naturalHeight - lado) / 2, lado, lado, 0, 0, c.width, c.height);
+    g.restore();
+  });
   return c;
 }
 export async function carregarSkins() {
