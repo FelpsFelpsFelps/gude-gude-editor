@@ -51,7 +51,7 @@ const COORDENADA_MAXIMA = 200000;         // igual a pistas_personalizadas.py
 
 // ---------- As tabelas do FORMATO 1 (nunca mudam) ----------
 const TIPOS_1 = ["comeco", "final", "reta", "curva", "zigue", "funil", "salao", "bifurcacao", "arco", "divisao", "juncao",
-                 "roleta", "canhao", "funil3d", "turbo_solto", "bumper", "caixa", "turbo", "ligacao", "comeco_reto", "portal", "portal_saida", "salao_pinos", "botao", "porta"];   // (botao e porta: 07/12, o BOTÃO + PORTA, só do 6 para cima)   // (ligacao: 01/12, peça nova no fim; comeco_reto: 02/12; portal e portal_saida: 02/12, formato 6; salao_pinos: 04/12, o Salão de pinos novo — ver PARAMETROS_6)
+                 "roleta", "canhao", "funil3d", "turbo_solto", "bumper", "caixa", "turbo", "ligacao", "comeco_reto", "portal", "portal_saida", "salao_pinos", "botao", "porta", "barreira", "freio"];   // (barreira: 26/12, só do 6 para cima, como o botao)   // (botao e porta: 07/12, o BOTÃO + PORTA, só do 6 para cima)   // (ligacao: 01/12, peça nova no fim; comeco_reto: 02/12; portal e portal_saida: 02/12, formato 6; salao_pinos: 04/12, o Salão de pinos novo — ver PARAMETROS_6)
 const TEMAS_1 = ["classico", "vulcanico", "gelo", "floresta", "espacial", "neon", "praia", "natal"];   // (praia: 30/11; natal: 02/12 — versão antiga lê como Clássico)
 // [id, mín., máx., passo, padrão] ou [id, [opções], padrão] — cópia de
 // cima/blocos.js em 29/11 (formato 1)
@@ -108,7 +108,11 @@ const PARAMETROS_6 = { ...PARAMETROS_4, portal: [["numero", 1, 999, 1, 1], ["can
                                      ["corredor", 80, 600, 10, 160], ["pinos", [1, 0], 1]],
                        // (07/12: o BOTÃO + PORTA, peças novas no fim — como o Salão de pinos, só do 6 para cima)
                        botao: [["numero", 1, 999, 1, 1]],
-                       porta: [["numero", 1, 999, 1, 1], ["comprimento", 60, 820, 10, 180], ["espessura", 10, 24, 2, 16], ["lado", [1, -1], 1]] };   // (padrão 50: 02/12, pedido do usuário — era 60; o formato 6 ainda não foi lançado)
+                       porta: [["numero", 1, 999, 1, 1], ["comprimento", 60, 820, 10, 180], ["espessura", 10, 24, 2, 16], ["lado", [1, -1], 1]],
+                       // (26/12: a BARREIRA, peça nova no fim — nenhum código de antes muda)
+                       barreira: [["comprimento", 100, 600, 10, 200], ["corredor", 80, 600, 10, 160]],
+                       // (26/12: o FREIO, idem)
+                       freio: [["comprimento", 60, 1500, 10, 220], ["largura", 40, 840, 10, 120], ["velocidade", 10, 100, 10, 40]] };   // (padrão 50: 02/12, pedido do usuário — era 60; o formato 6 ainda não foi lançado)
 // FORMATO 7 (03/12, o TAMANHO DE 1 BOLINHA: Reta, Curva, Ligação e Afunilado
 // até 40 de largura): o 6 (o código curto, AS MESMAS TABELAS) — o valor abaixo
 // da barra já é guardado inteiro (escreverParametros5, "fora da barra"). O
@@ -120,7 +124,7 @@ const PARAMETROS_6 = { ...PARAMETROS_4, portal: [["numero", 1, 999, 1, 1], ["can
 // codificador aritmético — ver "FORMATO 8" mais abaixo. Novidade depois (peça
 // ou barra nova) = entra nas tabelas como sempre; mudar o jeito de guardar = formato 9.
 const TABELAS = { 1: PARAMETROS_1, 2: PARAMETROS_2, 3: PARAMETROS_3, 4: PARAMETROS_4, 5: PARAMETROS_4, 6: PARAMETROS_6, 7: PARAMETROS_6, 8: PARAMETROS_6, 9: PARAMETROS_6 };
-const temPortal = (blocos) => blocos.some((b) => b.tipo === "portal" || b.tipo === "portal_saida" || b.tipo === "salao_pinos" || b.tipo === "botao" || b.tipo === "porta");   // (e o Salão novo, 04/12, e o Botão + Porta, 07/12: só nas tabelas do 6)
+const temPortal = (blocos) => blocos.some((b) => b.tipo === "portal" || b.tipo === "portal_saida" || b.tipo === "salao_pinos" || b.tipo === "botao" || b.tipo === "porta" || b.tipo === "barreira" || b.tipo === "freio");   // (e o Salão novo, 04/12, e o Botão + Porta, 07/12: só nas tabelas do 6)
 const CORREDOR_DO_FORMATO_6 = 80, FIM_DO_AFUNILADO_DO_FORMATO_6 = 60;
 // (03/12: também o FUNIL 3D MENOR — bacia abaixo de 600, guardada inteira "fora da barra" como o corredor fino)
 const temCorredorFino = (blocos) => blocos.some((b) => (b.params.corredor ?? Infinity) < CORREDOR_DO_FORMATO_6 ||
@@ -729,7 +733,9 @@ const DEGRAUS_9 = {
   turbo_solto: { comprimento: [60, 220, 380, 540, 700, 860, 1020, 1180, 1340, 1500], largura: [68, 128, 188, 248, 308, 368, 428, 488, 548, 608, 668, 728, 788], forca: [4, 8, 12, 16, 20, 24, 28, 32, 36, 40] },
   bumper: { raio: [20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120], forca: [6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30] },
   caixa: { lado: [40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200] },
-  porta: { comprimento: [60, 100, 120, 180, 220, 280, 340, 420, 500, 580, 660, 740, 820], espessura: [10, 16, 24] }
+  porta: { comprimento: [60, 100, 120, 180, 220, 280, 340, 420, 500, 580, 660, 740, 820], espessura: [10, 16, 24] },
+  barreira: { comprimento: [100, 200, 300, 400, 500, 600], corredor: [40, 80, 100, 160, 200, 260, 320, 400, 480, 560, 640, 720, 800] },
+  freio: { comprimento: [60, 140, 220, 300, 380, 460, 540, 620, 700, 780, 860, 940, 1020, 1100, 1180, 1260, 1340, 1420, 1500], largura: [40, 80, 120, 160, 200, 240, 280, 320, 360, 400, 440, 480, 520, 560, 600, 640, 680, 720, 760, 800, 840] }
 };
 const FIM_DA_LIGACAO = ["fim_x", "fim_y", "fim_giro"];
 // o fim da Ligação L que cai exatamente na conexão k (a conta do apontarLigacao do editor)
@@ -936,6 +942,7 @@ function cascasDosBlocos(blocos) {
   pista.obstaculos.forEach((o, k) => por(pista.blocoDoObstaculo[k])?.push(...o));
   pista.pisos.forEach((q, k) => por(pista.blocoDoPiso[k])?.push(...q));
   for (const t of pista.turbos) por(t.bloco)?.push(...t.poligono);
+  for (const f of pista.freios) por(f.bloco)?.push(...f.poligono);
   for (const u of pista.bumpers) circ(por(u.bloco), u.centro, u.raio);
   for (const c of pista.caixas) circ(por(c.bloco), c.centro, c.lado * 1.5 + 30);   // (a caixa desenhada: lado em relevo e sombra — desenharCaixas)
   for (const f of pista.funis) { circ(por(f.bloco), f.centro, f.raio); circ(por(f.bloco), f.boca, 200); }
