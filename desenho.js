@@ -3224,6 +3224,45 @@ function superAmostrar(ctx, c, desenhar) {
   ctx.drawImage(tela, 0, 0, w * F, h * F, x0, y0, w, h); ctx.restore();
   return true;
 }
+// Índice de caixas por trechos da plataforma, só para as paredes.
+// As folhas conservam a ordem da pista, inclusive nas emendas.
+function indiceDaPlataforma(d) {
+  // (refeito se a pista ou a lista de paredes mudar no mesmo desenho)
+  const paredes = d.pista.paredes, feito = d.indiceDaPlataforma;
+  if (feito && feito.paredes === paredes && feito.quantas === paredes.length) return feito;
+  function montar(de, ate) {
+    if (ate - de > 16) {
+      const meio = (de + ate) >>> 1, a = montar(de, meio), b = montar(meio, ate);
+      return { a, b, x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1),
+                     x2: Math.max(a.x2, b.x2), y2: Math.max(a.y2, b.y2) };
+    }
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity, folga = 1;
+    for (let i = de; i < ate; i++) {
+      const [x, y, u, v] = paredes[i];
+      x1 = Math.min(x1, x, u); y1 = Math.min(y1, y, v);
+      x2 = Math.max(x2, x, u); y2 = Math.max(y2, y, v);
+      folga = Math.max(folga, Math.abs(u - x), Math.abs(v - y));
+    }
+    // Até em raios quase paralelos (|den| >= 1e-9), com coordenadas até
+    // 65536, o erro na interseção fica abaixo de uma extensão da parede.
+    // Fora desse domínio não descartamos o trecho.
+    if (!(Math.max(-x1, -y1, x2, y2) <= 65536)) folga = Infinity;
+    return { de, ate, x1: x1 - folga, y1: y1 - folga, x2: x2 + folga, y2: y2 + folga };
+  }
+  const raiz = montar(0, paredes.length);
+  const consultar = (x, y, alcance) => {
+    const lista = [];
+    function visitar(no) {
+      if (no.x2 < x - alcance || no.x1 > x + alcance || no.y2 < y - alcance || no.y1 > y + alcance) return;
+      if (no.a) { visitar(no.a); visitar(no.b); }
+      else for (let i = no.de; i < no.ate; i++) lista.push(paredes[i]);
+    }
+    visitar(raiz);
+    return lista;
+  };
+  consultar.paredes = paredes; consultar.quantas = paredes.length;
+  return d.indiceDaPlataforma = consultar;
+}
 function desenharCanhao(ctx, c, d, alto, disparo, parte = null, jaAmostrado = false, dentro = null) {
   if (parte !== "clarao" && !jaAmostrado && superAmostrar(ctx, c, (g) => desenharCanhao(g, c, d, alto, disparo, "corpo", true, dentro))) {
     if (parte !== "corpo") desenharCanhao(ctx, c, d, alto, disparo, "clarao");
@@ -3241,10 +3280,16 @@ function desenharCanhao(ctx, c, d, alto, disparo, parte = null, jaAmostrado = fa
 
   // até as paredes da pista dos dois lados (medido uma vez por canhão)
   if (!c.ateAsParedes2) {
+    // As três origens ficam a até max(|XT|, |XB|, 4) de c.de por eixo.
+    // Cada raio só aceita distâncias abaixo de 400. Um pixel cobre a soma arredondada.
+    const alcance = Math.max(Math.abs(XT), Math.abs(XB), 4) + 401;
+    const paredes = Math.max(Math.abs(nx), Math.abs(ny)) <= 1 &&
+      Math.max(Math.abs(c.de[0]), Math.abs(c.de[1])) + alcance <= 65536
+      ? indiceDaPlataforma(d)(c.de[0], c.de[1], alcance) : d.pista.paredes;
     const ate = (x) => [1, -1].map((s) => {
       const px = c.de[0] + c.dir[0] * x, py = c.de[1] + c.dir[1] * x, rx = nx * s, ry = ny * s;
       let melhor = 400;
-      for (const [x1, y1, x2, y2] of d.pista.paredes) {
+      for (const [x1, y1, x2, y2] of paredes) {
         const ex = x2 - x1, ey = y2 - y1, den = rx * ey - ry * ex;
         if (Math.abs(den) < 1e-9) continue;
         const tt = ((x1 - px) * ey - (y1 - py) * ex) / den, u2 = ((x1 - px) * ry - (y1 - py) * rx) / den;
