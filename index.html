@@ -281,13 +281,13 @@
   #lobby .bola.com-imagem { background-size: cover; background-position: center; background-repeat: no-repeat;
                            background-color: #11111b !important; /* parte transparente: o fundo da skin (FUNDO_DA_SKIN em corrida.js) */ }
   #lobby .bola.misturada { background: conic-gradient(#60a5fa 0 25%, #34d399 0 50%, #fbbf24 0 75%, #c084fc 0); }
-  /* Sub/membro: a linha inteira (bolinha, !corrida 5 e SUB/MEMBRO) na cor
+  /* Sub/membro: a linha inteira (bolinha, !gude 5 e SUB/MEMBRO) na cor
      da bolinha 5, brilhando. Acende mais quando um sub/membro entra */
   #lobby-sub { color: #ff5c86; font-weight: 700; text-shadow: 0 0 10px rgba(254, 56, 103, 0.75); }
   #lobby-sub code { color: inherit; background: rgba(254, 56, 103, 0.16); box-shadow: inset 0 0 0 1px rgba(254, 56, 103, 0.6); }
   #lobby-sub .bola { box-shadow: inset 0 0 0 calc(3px * var(--k)) rgba(0, 0, 0, 0.45), 0 0 16px var(--sub), 0 0 5px #ff8fab; }
   #lobby-sub.acendeu { animation: acender 1.2s ease-out; }
-  /* (29/11, pedido do usuário: SUB/MEMBRO embaixo do !corrida 5, em letra
+  /* (29/11, pedido do usuário: SUB/MEMBRO embaixo do !gude 5, em letra
      menor — a legenda fica mais curta) */
   #lobby-sub .sub-textos { display: flex; flex-direction: column; align-items: flex-start; gap: calc(5px * var(--k)); }
   #lobby-sub .sub-rotulo { font-size: 0.72em; letter-spacing: 1px; line-height: 1; padding-left: 0.15em; }
@@ -452,6 +452,19 @@
   #seguindo-nome { color: var(--marca-clara); overflow: hidden; text-overflow: ellipsis; }
   #seguindo button { font-size: var(--t-dica); margin-left: calc(6px * var(--k)); }
   #teste-barra { display: flex; align-items: center; gap: 10px; padding: 8px 12px; font-size: 14px; flex-wrap: wrap; justify-content: center; }
+  /* VELOCIDADE DO TESTE (26/12, feedback do editor público): 1x a 8x. A velocidade de
+     verdade só aparece quando o aparelho não acompanha, numa etiqueta fora da barra (sem
+     lugar vazio depois do 8x: pedido do usuário) */
+  .velocidades { display: inline-flex; align-items: stretch; border: 1px solid var(--borda); border-radius: 8px; overflow: hidden; }
+  #teste-barra .velocidades button { border: 0; border-radius: 0; padding: 6px 10px; background: var(--linha-fundo); }
+  #teste-barra .velocidades button.escolhido { background: var(--marca); color: #140c2b; font-weight: 700; }
+  #teste-ritmo { position: fixed; left: 50%; transform: translateX(-50%); z-index: 2; pointer-events: none; display: flex; flex-direction: column; align-items: center; gap: 6px; width: max-content; max-width: calc(100vw - 20px); }
+  #teste-real { padding: 3px 10px; border-radius: 8px; background: rgba(8, 10, 16, 0.85); border: 1px solid #fcd34d; color: #fcd34d; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #teste-real:empty { display: none; }
+  #teste-lentidao { padding: 8px 16px; border-radius: 10px;
+                    background: #3b2f08; border: 1px solid #fcd34d; color: #fde68a; font-size: 14px; font-weight: 600; text-align: center; }
+  #teste-lentidao[hidden] { display: none; }
+  #teste-ritmo { top: 130px; }
   #teste-barra .teste-titulo { font-weight: 800; letter-spacing: 1px; color: var(--atencao); }
   #teste-barra label { display: inline-flex; align-items: center; gap: 6px; }
   #teste-barra input { width: 70px; font: inherit; color: var(--texto); background: var(--linha-fundo); border: 1px solid #333a4b;
@@ -879,6 +892,33 @@
   .modos-ext { display: inline-flex; border: 1px solid var(--borda); border-radius: 8px; overflow: hidden; }
   .modos-ext button { border: 0; border-radius: 0; padding: 6px 12px; background: var(--linha-fundo); }
   .modos-ext button.escolhido { background: var(--marca); color: #140c2b; font-weight: 700; }
+  /* VELOCIDADE DO TESTE (26/12, feedback do editor público): 1x a 8x. A velocidade de
+     verdade só aparece quando o aparelho não acompanha, numa etiqueta fora da barra (sem
+     lugar vazio depois do 8x: pedido do usuário) */
+  .velocidades { display: inline-flex; align-items: stretch; border: 1px solid var(--borda); border-radius: 8px; overflow: hidden; }
+  #teste-barra .velocidades button { border: 0; border-radius: 0; padding: 6px 10px; background: var(--linha-fundo); }
+  #teste-barra .velocidades button.escolhido { background: var(--marca); color: #140c2b; font-weight: 700; }
+  #teste-ritmo { position: absolute; left: 50%; transform: translateX(-50%); z-index: 2; pointer-events: none; display: flex; flex-direction: column; align-items: center; gap: 6px; width: max-content; max-width: calc(100vw - 20px); }
+  #teste-real { padding: 3px 10px; border-radius: 8px; background: rgba(8, 10, 16, 0.85); border: 1px solid #fcd34d; color: #fcd34d; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #teste-real:empty { display: none; }
+  #teste-lentidao { padding: 8px 16px; border-radius: 10px;
+                    background: #3b2f08; border: 1px solid #fcd34d; color: #fde68a; font-size: 14px; font-weight: 600; text-align: center; }
+  #teste-lentidao[hidden] { display: none; }
+  /* (o fim do teste: liberou o código ou o que falta) */
+  #teste-fim { position: absolute; left: 50%; bottom: calc(64px + var(--faixa)); transform: translateX(-50%); z-index: 3; pointer-events: none; width: max-content; max-width: calc(100vw - 20px); padding: 10px 18px;
+               border-radius: 10px; background: #3b2f08; border: 1px solid #fcd34d; color: #fde68a; font-size: 16px; font-weight: 700; text-align: center; }
+  #teste-fim.bom { background: #0b3322; border-color: #34d399; color: #a7f3d0; }
+  #teste-fim[hidden] { display: none; }
+  #teste-fim:not([hidden]) ~ #teste-ritmo { display: none; }   /* (acabou: a velocidade não importa mais, e no celular deitado um cobria o outro) */
+  /* (26/12, conferido de 320 a 1920 px) celular deitado: a lista de temas rola em vez de passar da tela */
+  #ed-construcao #ed-temas { max-height: calc(100vh - var(--ed-abaixo-da-barra, 104px) - 14px - var(--faixa)); overflow-y: auto; }
+  /* celular bem estreito: a barrinha do ímã cabe inteira */
+  @media (max-width: 359px) {
+    #ed-construcao #ed-ferramentas { gap: 3px; padding: 4px; max-width: calc(100vw - 6px); }
+    #ed-construcao #ed-ferramentas .ed-chave { font-size: 11.5px; gap: 3px; }
+    #ed-construcao #ed-ferramentas .ed-so-toque { gap: 2px; }
+    #ed-construcao #ed-ferramentas .ed-so-toque button, #ed-construcao #ed-ferramentas .ed-botao-bandeira { padding: 5px; }
+  }
   #teste-quantas { width: 70px; font: inherit; color: var(--texto); background: var(--linha-fundo); border: 1px solid #333a4b; border-radius: 8px; padding: 5px 8px; }
   /* (30/11, pedido do usuário: maior, em cima, sem transparência) */
   #teste-aviso-3d { position: absolute; top: 70px; left: 50%; transform: translateX(-50%); z-index: 2; width: max-content; max-width: calc(100vw - 20px);
@@ -970,7 +1010,7 @@
       <label class="ed-chave" title="Perto de uma conexão livre, o bloco encaixa sozinho"><input type="checkbox" id="ed-ima" checked> Ímã</label>
       <label class="ed-chave" title="Mostra o sentido da pista: para onde o chão empurra as bolinhas em cada trecho e nos turbos"><input type="checkbox" id="ed-setas"> Sentido da Pista</label>
       <!-- (CHECKPOINT do teste, 01/12: arraste a bandeira para uma peça; o Testar pode começar dela) -->
-      <button id="ed-checkpoint" class="ed-botao-bandeira" title="Checkpoint: arraste a bandeira até uma peça. No Testar, escolha começar dela (30 bolinhas)" aria-label="Checkpoint"><i class="ti ti-flag" aria-hidden="true"></i></button>
+      <button id="ed-checkpoint" class="ed-botao-bandeira" title="Checkpoint: arraste a bandeira até uma peça. No Testar, escolha começar dela (500 bolinhas em fila)" aria-label="Checkpoint"><i class="ti ti-flag" aria-hidden="true"></i></button>
       <!-- (só em tela de toque/celular: o que no computador é tecla) -->
       <span class="ed-so-toque">
         <button id="ed-desfazer-toque" title="Desfazer" aria-label="Desfazer"><i class="ti ti-arrow-back-up" aria-hidden="true"></i></button>
@@ -1042,6 +1082,18 @@
   </div>
 </div>
 
+<!-- Gerar código sem o teste completo (do Começo ao Final com 300 bolinhas) -->
+<div id="falta-testar" class="centro-ext" hidden>
+  <div class="janela-ext cartao" role="dialog" aria-labelledby="falta-testar-titulo">
+    <h2 id="falta-testar-titulo"><i class="ti ti-flask" aria-hidden="true"></i> Teste sua Pista.</h2>
+    <p>Para gerar o código é necessário o Teste de Pista, do começo ao fim.<br>Acelere até 8x caso queira.</p>
+    <div class="linha-ext"><span style="flex: 1"></span>
+      <button id="falta-testar-voltar"><i class="ti ti-arrow-back-up" aria-hidden="true"></i> Voltar</button>
+      <button id="falta-testar-ok" class="principal"><i class="ti ti-flask" aria-hidden="true"></i> Testar agora</button>
+    </div>
+  </div>
+</div>
+
 <!-- O TESTE da pista (física de verdade; SIMPLES ou 3D) -->
 <div id="teste-externo" hidden>
   <canvas id="teste-tela"></canvas>
@@ -1062,12 +1114,17 @@
       <button data-modo="simples" class="escolhido" title="Leve: igual ao editor, sem sombra">2D</button>
       <button data-modo="3d" title="O desenho da corrida (pode ficar pesado)">3D</button>
     </span>
-    <label>Bolinhas <input type="number" id="teste-quantas" min="10" max="1000" value="200"></label>
+    <span class="velocidades" role="group" aria-label="Velocidade do teste">
+      <button data-velocidade="1" class="escolhido" title="Velocidade 1x (tecla 1)">1x</button><button data-velocidade="2" title="Velocidade 2x (tecla 2)">2x</button><button data-velocidade="4" title="Velocidade 4x (tecla 3)">4x</button><button data-velocidade="8" title="Velocidade 8x (tecla 4)">8x</button>
+    </span>
+    <label>Bolinhas <input type="number" id="teste-quantas" min="10" max="1000" value="300"></label>
     <button id="teste-largar" class="principal"><i class="ti ti-player-play" aria-hidden="true"></i> Largar</button>
     <button id="teste-recomecar"><i class="ti ti-refresh" aria-hidden="true"></i> Recomeçar</button>
     <button id="teste-voltar"><i class="ti ti-arrow-back-up" aria-hidden="true"></i> Editor</button>
     </span>
   </div>
+  <div id="teste-fim" role="status" hidden></div>
+  <div id="teste-ritmo"><span id="teste-real" title="A velocidade em que o teste está rodando de verdade"></span><div id="teste-lentidao" role="status" hidden>O teste está pesado para este aparelho e roda mais devagar. Menos bolinhas ajuda.</div></div>
   <div id="teste-avisos" class="avisos">
     <span class="bolinha-aviso pausada" id="teste-pausada" hidden title="Pausado" aria-label="Pausado" role="status"><i class="ti ti-player-pause-filled" aria-hidden="true"></i></span>
     <span class="bolinha-aviso lenta" id="teste-lenta" hidden title="Câmera lenta (20%)" aria-label="Câmera lenta" role="status"><i class="ti ti-clock-pause" aria-hidden="true"></i></span>
@@ -1082,7 +1139,7 @@
       <button data-teste="pausar"><i class="ti ti-player-pause" aria-hidden="true"></i> <span class="texto">Pausar</span> <kbd>Espaço</kbd></button>
       <button data-teste="lenta"><i class="ti ti-clock-pause" aria-hidden="true"></i> Câmera lenta <kbd>C</kbd></button>
       <button data-teste="toda"><i class="ti ti-maximize" aria-hidden="true"></i> Pista toda <kbd>V</kbd></button>
-      <p class="dica-teclas"><kbd>Esc</kbd> volta ao editor</p>
+      <p class="dica-teclas"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd> velocidade · <kbd>Esc</kbd> volta ao editor</p>
     </div>
   </div>
   <div id="teste-aviso-3d" role="status" hidden><span>O 3D pode ficar pesado. Se travar, volte para o 2D.</span><button id="teste-aviso-fechar" title="Fechar o aviso" aria-label="Fechar o aviso"><i class="ti ti-x" aria-hidden="true"></i></button></div>
