@@ -103,7 +103,9 @@ function montarGrade(zonas, folga = 0, CELULA = CELULA_PADRAO) {
 }
 // (o editor: as setas do "Sentido da pista" usam a MESMA regra da física —
 // a mesma zona vence onde duas se cruzam, roleta gira, funil 3D vai para o
-// buraco, salão vai para a saída. Só leitura: não muda a física)
+// buraco, salão vai para a saída. Só leitura: não muda a física. O editor já
+// sabe a zona que vence em cada ponto e pede só a direção dela)
+export { direcaoDaZona };
 export function direcoesDaPista(pista) {
   const sim = { pista, grade: montarGrade(pista.zonas || []) };
   return (x, y) => direcaoNoPonto(sim, x, y);
