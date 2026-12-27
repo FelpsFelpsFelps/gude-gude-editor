@@ -349,6 +349,7 @@ $("ed-setas").addEventListener("change", () => { prepararSetas(); });
 // bandeiras Início e Checkpoint 1–3 escolhem onde as bolinhas nascem.
 const MAXIMO_DE_CHECKPOINTS = 3;
 let arrasteDaBandeira = null;   // {sx, sy, qual} (na tela) enquanto ela é arrastada (qual: o índice; -1 = nova, do botão)
+let abortarBandeira = null;
 // (01/12, pedido do usuário: "aparecer a lixeira só se clicar na bandeira"):
 // clicar (sem arrastar) numa bandeira a escolhe e mostra a lixeira; clicar em
 // outro lugar tira a escolha
@@ -438,6 +439,7 @@ function comecarArrasteDaBandeira(e, qual = -1) {
   const mover = (ev) => { const r2 = tela.getBoundingClientRect(); arrasteDaBandeira = onde(ev.clientX - r2.left + ox, ev.clientY - r2.top + oy); };
   const soltar = (ev) => {
     window.removeEventListener("pointermove", mover); window.removeEventListener("pointerup", soltar); window.removeEventListener("pointercancel", soltar);
+    abortarBandeira = null;
     const r2 = tela.getBoundingClientRect(), fim = onde(ev.clientX - r2.left + ox, ev.clientY - r2.top + oy);
     arrasteDaBandeira = null;
     if (ev.type !== "pointerup") return;
@@ -450,6 +452,7 @@ function comecarArrasteDaBandeira(e, qual = -1) {
     else recado("Solte a bandeira em cima de uma peça da pista.", "aviso");
   };
   window.addEventListener("pointermove", mover); window.addEventListener("pointerup", soltar); window.addEventListener("pointercancel", soltar);
+  abortarBandeira = () => soltar({ type: "pointercancel", clientX: e.clientX, clientY: e.clientY });
 }
 $("ed-checkpoint").addEventListener("pointerdown", (e) => comecarArrasteDaBandeira(e, -1));
 function desenharCheckpoint() {
@@ -2201,16 +2204,26 @@ const ehCelular = () => matchMedia("(hover: none), (max-width: 760px)").matches;
 // fazendo (mover bloco, alça) volta como estava antes do 2º dedo
 const dedos = new Map();
 let pinca = null, ultimoFoiToque = false;
-function comecarPinca() {
+function devolverArraste() {
   if (arraste && arraste.tipo === "mover" && arraste.moveu) {
     for (const id of arraste.ids) { const b = blocoPorId(id), q = arraste.origens.get(id); if (b && q) { b.x = q.x; b.y = q.y; b.params.giro = q.giro; } }
     if (arraste.ajuste) { const r = blocoPorId(arraste.ajuste.bloco); if (r) r.params.comprimento = arraste.ajuste.antes; }
-    reanalisar();
+    montagemPendente = false; reanalisar();
   } else if (arraste && arraste.tipo === "alca") {
     for (const [id, f] of arraste.fotos) { const b = blocoPorId(id), v = JSON.parse(f); if (b) { b.x = v.x; b.y = v.y; b.params = v.params; } }
     if (arraste.encaixes) manterEncaixes(arraste.ids, arraste.encaixes);   // (26/12: as encaixadas depois voltam junto)
-    reanalisar();
+    montagemPendente = false; reanalisar();
   }
+}
+// (o toque foi cancelado ou a aba sumiu: nada do que estava no meio fica)
+function cancelarArraste() {
+  devolverArraste();
+  if (arraste && arraste.tipo === "retangulo") { marcados = new Set(arraste.antes); mostrarPainel(); }
+  marcarLixoDaBiblioteca(false);
+  arraste = null; tela.classList.remove("arrastando");
+}
+function comecarPinca() {
+  devolverArraste();
   arraste = null; tela.classList.remove("arrastando");
   const [a, b] = [...dedos.values()];
   pinca = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
@@ -2227,7 +2240,7 @@ function soltarDedo(e) {
   if (dedos.size < 2) { pinca = null; arraste = null; tela.classList.remove("arrastando"); }
   return true;   // (era a pinça: o resto do "soltar" não vale)
 }
-tela.addEventListener("pointercancel", (e) => { if (!soltarDedo(e)) { arraste = null; tela.classList.remove("arrastando"); } });
+tela.addEventListener("pointercancel", (e) => { if (!soltarDedo(e)) cancelarArraste(); });
 tela.addEventListener("pointerdown", (e) => {
   if (!rascunho) return;
   ultimoFoiToque = e.pointerType === "touch";
@@ -2521,6 +2534,7 @@ document.addEventListener("contextmenu", (e) => {
 
 // Arrastar da biblioteca: o bloco novo segue o mouse (com grade e ímã);
 // solto fora da área, não entra. Só clique: entra encaixado (ver adicionarComClique)
+let abortarBiblioteca = null;
 function comecarArrasteDaBiblioteca(tipo, e, extra = {}) {
   if (!podeMexer()) return;
   if (!cabemMais(pecaPar(tipo))) { avisarLimite(); return; }
@@ -2563,6 +2577,7 @@ function comecarArrasteDaBiblioteca(tipo, e, extra = {}) {
     window.removeEventListener("pointermove", mover);
     window.removeEventListener("pointerup", soltar);
     window.removeEventListener("pointercancel", soltar);
+    abortarBiblioteca = null;
     document.body.classList.remove("ed-soltando");
     // (pointercancel = o dedo rolou a barra das peças: não entra bloco)
     if (ev.type === "pointercancel") { if (novo) { rascunho.blocos = rascunho.blocos.filter((b) => b !== novo); marcados.clear(); reanalisar(); mostrarPainel(); } return; }
@@ -2574,6 +2589,7 @@ function comecarArrasteDaBiblioteca(tipo, e, extra = {}) {
   window.addEventListener("pointermove", mover);
   window.addEventListener("pointerup", soltar);
   window.addEventListener("pointercancel", soltar);
+  abortarBiblioteca = () => soltar({ type: "pointercancel" });
 }
 // (onde a barra de cima termina: no celular ela tem 2 ou 3 linhas, e a lista
 // de temas, os avisos e a lista de problemas começam logo abaixo dela)
@@ -3013,6 +3029,17 @@ window.addEventListener("keydown", (e) => {
 });
 window.addEventListener("keyup", (e) => { if (e.key === " ") espacoApertado = false; teclasDaCamera.delete(e.key.toLowerCase()); });
 window.addEventListener("blur", () => teclasDaCamera.clear());
+// (só ao esconder a aba: o blur vem também ao clicar fora da janela, e cortaria o arrasto do mouse)
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) return;
+  if (abortarBiblioteca) abortarBiblioteca();
+  if (abortarBandeira) abortarBandeira();
+  teclasDaCamera.clear();
+  espacoApertado = false;
+  cancelarArraste();
+  dedos.clear(); pinca = null;
+  fimDoGesto();
+});
 // WASD: a câmera anda enquanto a tecla está apertada
 const teclasDaCamera = new Set();
 let ultimoQuadro = 0;
