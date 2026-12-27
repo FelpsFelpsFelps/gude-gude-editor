@@ -2119,41 +2119,142 @@ function alcaEm(sx, sy) {
 // deslocamento que levam o grupo até lá
 function imaPara(movendo) {
   if (!$("ed-ima").checked || !analise || !analise.pista) return null;
-  const parados = rascunho.blocos.filter((b) => !movendo.has(b.id));
+  const porId = new Map(), parados = [];
+  for (const b of rascunho.blocos) {
+    if (!porId.has(b.id)) porId.set(b.id, b);
+    if (!movendo.has(b.id)) parados.push(b);
+  }
   // (as conexões já ocupadas entre blocos PARADOS não servem)
-  const ocupadas = new Set();
-  for (const [a, b, i, j] of analise.ligacoes || []) if (!movendo.has(a) && !movendo.has(b)) { ocupadas.add(`${a}:s${i}`); ocupadas.add(`${b}:e${j}`); }
   // (01/12, o usuário: "o ímã ainda está puxando a curva do meio"): as juntas ENTRE
   // peças que se mexem juntas não são pontas livres — o grupo não encaixa pelo meio
-  const internas = new Set();
-  for (const [a, b, i, j] of analise.ligacoes || []) if (movendo.has(a) && movendo.has(b)) { internas.add(`${a}:s${i}`); internas.add(`${b}:e${j}`); }
+  const ocupadas = new Set(), internas = new Set();
+  for (const [a, b, i, j] of analise.ligacoes || []) {
+    const ma = movendo.has(a), mb = movendo.has(b);
+    if (!ma && !mb) { ocupadas.add(`${a}:s${i}`); ocupadas.add(`${b}:e${j}`); }
+    else if (ma && mb) { internas.add(`${a}:s${i}`); internas.add(`${b}:e${j}`); }
+  }
+  const grupo = [];
+  let temEntrada = false, temSaida = false, mIdx = 0;
+  for (const id of movendo) {
+    const c = conexoesDoBloco(porId.get(id));
+    const entradas = c.entradas.filter((_, j) => !internas.has(`${id}:e${j}`)), saidas = c.saidas.filter((_, i) => !internas.has(`${id}:s${i}`));
+    if (entradas.length) temEntrada = true;
+    if (saidas.length) temSaida = true;
+    if (entradas.length || saidas.length) grupo.push({ mIdx, entradas, saidas });
+    mIdx++;
+  }
+  if ((!temEntrada && !temSaida) || !parados.length) return null;
   let melhor = null;
   const alcance = IMA.alcance / cam.zoom;   // (px na tela)
   // PONTA JÁ TOMADA (01/12, o usuário: a reta usou o ímã numa curva já
   // conectada): uma ponta livre que tem a ponta de OUTRA peça parada encostada
   // (a menos de IMA.tomada px, mesmo sem encaixe exato) também conta como ocupada
-  const conexoesParadas = new Map(parados.map((q) => [q.id, conexoesDoBloco(q)]));
-  const tomada = (q, p) => {
-    for (const [id, k] of conexoesParadas) {
-      if (id === q.id) continue;
-      for (const o of [...k.entradas, ...k.saidas]) if (Math.hypot(o.p[0] - p[0], o.p[1] - p[1]) < IMA.tomada) return true;
-    }
-    return false;
-  };
-  for (const id of movendo) {
-    const c = conexoesDoBloco(blocoPorId(id));
-    const minhasE = c.entradas.filter((_, j) => !internas.has(`${id}:e${j}`)), minhasS = c.saidas.filter((_, i) => !internas.has(`${id}:s${i}`));
-    for (const q of parados) {
-      const k = conexoesParadas.get(q.id);
-      // as entradas de quem se mexe nas saídas livres dos parados; e as saídas nas entradas
-      const pares = [];
-      for (const e of minhasE) k.saidas.forEach((s, i) => { if (!ocupadas.has(`${q.id}:s${i}`)) pares.push([e, s]); });
-      for (const s of minhasS) k.entradas.forEach((e, j) => { if (!ocupadas.has(`${q.id}:e${j}`)) pares.push([s, e]); });
-      for (const [minha, deles] of pares) {
-        const d = Math.hypot(minha.p[0] - deles.p[0], minha.p[1] - deles.p[1]);
-        if (d < alcance && (!melhor || d < melhor.d) && !tomada(q, deles.p)) melhor = { d, minha, deles };
+  const chaveCelula = (cx, cy) => (cx >= -16384 && cx < 16384 && cy >= -16384 && cy < 16384 ? ((cx + 16384) << 15) | (cy + 16384) : `${cx}:${cy}`);
+  const conexoesParadas = new Map();
+  for (const q of parados) conexoesParadas.set(q.id, conexoesDoBloco(q));
+  const saidasLivres = [], entradasLivres = [];
+  for (let qi = 0; qi < parados.length; qi++) {
+    const q = parados[qi], k = conexoesParadas.get(q.id);
+    if (temEntrada) {
+      for (let i = 0; i < k.saidas.length; i++) {
+        if (!ocupadas.has(`${q.id}:s${i}`)) saidasLivres.push({ q, qi, idx: i, c: k.saidas[i], tomada: -1 });
       }
     }
+    if (temSaida) {
+      for (let j = 0; j < k.entradas.length; j++) {
+        if (!ocupadas.has(`${q.id}:e${j}`)) entradasLivres.push({ q, qi, idx: j, c: k.entradas[j], tomada: -1 });
+      }
+    }
+  }
+  if (!saidasLivres.length && !entradasLivres.length) return null;
+  const celTomada = IMA.tomada;
+  let gradeTomada = null;
+  const tomada = (u) => {
+    if (u.tomada >= 0) return u.tomada === 1;
+    const [px, py] = u.c.p;
+    if (!Number.isFinite(px) || !Number.isFinite(py)) { u.tomada = 0; return false; }
+    if (!gradeTomada) {
+      gradeTomada = new Map();
+      const guardar = (id, p) => {
+        if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) return;
+        const chave = chaveCelula(Math.floor(p[0] / celTomada), Math.floor(p[1] / celTomada));
+        let lista = gradeTomada.get(chave);
+        if (!lista) { lista = []; gradeTomada.set(chave, lista); }
+        lista.push({ id, p });
+      };
+      for (const [id, k] of conexoesParadas) {
+        for (const o of k.entradas) guardar(id, o.p);
+        for (const o of k.saidas) guardar(id, o.p);
+      }
+    }
+    const cx = Math.floor(px / celTomada), cy = Math.floor(py / celTomada), qid = u.q.id;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        const lista = gradeTomada.get(chaveCelula(cx + dx, cy + dy));
+        if (!lista) continue;
+        for (let n = 0; n < lista.length; n++) {
+          const o = lista[n];
+          if (o.id !== qid && Math.hypot(o.p[0] - px, o.p[1] - py) < celTomada) { u.tomada = 1; return true; }
+        }
+      }
+    }
+    u.tomada = 0;
+    return false;
+  };
+  const celPontas = Math.max(alcance, 128);
+  const indexarPontas = (lista) => {
+    if (lista.length < 16 || !Number.isFinite(celPontas) || celPontas <= 0) return null;
+    const grade = new Map();
+    for (let n = 0; n < lista.length; n++) {
+      const u = lista[n], [x, y] = u.c.p;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      const chave = chaveCelula(Math.floor(x / celPontas), Math.floor(y / celPontas));
+      let cel = grade.get(chave);
+      if (!cel) { cel = []; grade.set(chave, cel); }
+      cel.push(u);
+    }
+    return grade;
+  };
+  const gradeSaidas = indexarPontas(saidasLivres), gradeEntradas = indexarPontas(entradasLivres);
+  const vence = (d, mIdx, qi, ordLado, mi, idx, atual) => {
+    if (!atual || d < atual.d) return true;
+    if (d > atual.d) return false;
+    if (mIdx !== atual.mIdx) return mIdx < atual.mIdx;
+    if (qi !== atual.qi) return qi < atual.qi;
+    if (ordLado !== atual.ordLado) return ordLado < atual.ordLado;
+    if (mi !== atual.mi) return mi < atual.mi;
+    return idx < atual.idx;
+  };
+  const tentarPrimeira = (minha, mIdx, ordLado, mi, u) => {
+    const dx = minha.p[0] - u.c.p[0], dy = minha.p[1] - u.c.p[1];
+    if (Math.abs(dx) >= alcance || Math.abs(dy) >= alcance) return;
+    const d = Math.hypot(dx, dy);
+    if (d < alcance && vence(d, mIdx, u.qi, ordLado, mi, u.idx, melhor) && !tomada(u)) {
+      melhor = { d, minha, deles: u.c, mIdx, qi: u.qi, ordLado, mi, idx: u.idx };
+    }
+  };
+  const buscarPrimeira = (minha, mIdx, ordLado, mi, lista, grade) => {
+    if (!grade) {
+      for (let n = 0; n < lista.length; n++) tentarPrimeira(minha, mIdx, ordLado, mi, lista[n]);
+      return;
+    }
+    const [px, py] = minha.p;
+    if (!Number.isFinite(px) || !Number.isFinite(py)) return;
+    const r = alcance * (1 + 1e-9) + 1e-9;
+    const x0 = Math.floor((px - r) / celPontas), x1 = Math.floor((px + r) / celPontas);
+    const y0 = Math.floor((py - r) / celPontas), y1 = Math.floor((py + r) / celPontas);
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cy = y0; cy <= y1; cy++) {
+        const cel = grade.get(chaveCelula(cx, cy));
+        if (cel) for (let n = 0; n < cel.length; n++) tentarPrimeira(minha, mIdx, ordLado, mi, cel[n]);
+      }
+    }
+  };
+  // as entradas de quem se mexe nas saídas livres dos parados; e as saídas nas entradas
+  for (let g = 0; g < grupo.length; g++) {
+    const { mIdx, entradas, saidas } = grupo[g];
+    for (let mi = 0; mi < entradas.length; mi++) buscarPrimeira(entradas[mi], mIdx, 0, mi, saidasLivres, gradeSaidas);
+    for (let mi = 0; mi < saidas.length; mi++) buscarPrimeira(saidas[mi], mIdx, 1, mi, entradasLivres, gradeEntradas);
   }
   if (!melhor) return null;
   const resultado = { giro: melhor.deles.t - melhor.minha.t, de: melhor.minha.p, para: melhor.deles.p, W: melhor.deles.W };
@@ -2166,19 +2267,41 @@ function imaPara(movendo) {
   // fica a medida do que falta (resultado.falta), para o desenho mostrar.
   const a = resultado.giro, co = Math.cos(a), si = Math.sin(a), [px, py] = resultado.de;
   const leva = ([x, y]) => [resultado.para[0] + (x - px) * co - (y - py) * si, resultado.para[1] + (x - px) * si + (y - py) * co];
+  const alcanceSegunda = IMA.segunda / cam.zoom;
+  const nomesDoLado = ["saida", "entrada"];
   let segunda = null;
-  for (const id of movendo) {
-    const c0 = conexoesDoBloco(blocoPorId(id)), c = { entradas: c0.entradas.filter((_, j) => !internas.has(`${id}:e${j}`)), saidas: c0.saidas.filter((_, i) => !internas.has(`${id}:s${i}`)) };
-    for (const q of parados) {
-      const k = conexoesParadas.get(q.id), pares = [];
-      for (const e of c.entradas) k.saidas.forEach((s, i) => { if (!ocupadas.has(`${q.id}:s${i}`) && !tomada(q, s.p)) pares.push([e, s, "saida"]); });
-      for (const s of c.saidas) k.entradas.forEach((e, j) => { if (!ocupadas.has(`${q.id}:e${j}`) && !tomada(q, e.p)) pares.push([s, e, "entrada"]); });
-      for (const [minha, deles, lado] of pares) {
-        if (minha === melhor.minha || deles === melhor.deles || (Math.hypot(minha.p[0] - melhor.minha.p[0], minha.p[1] - melhor.minha.p[1]) < 1 && Math.hypot(deles.p[0] - melhor.deles.p[0], deles.p[1] - melhor.deles.p[1]) < 1)) continue;
-        const m = leva(minha.p), d = Math.hypot(m[0] - deles.p[0], m[1] - deles.p[1]);
-        if (d < IMA.segunda / cam.zoom && (!segunda || d < segunda.d)) segunda = { d, m, t: minha.t + a, deles, q, lado };
+  const tentarSegunda = (minha, m, mPerto, mIdx, ordLado, mi, u) => {
+    const deles = u.c;
+    if (deles === melhor.deles || (mPerto && Math.hypot(deles.p[0] - melhor.deles.p[0], deles.p[1] - melhor.deles.p[1]) < 1)) return;
+    const dx = m[0] - deles.p[0], dy = m[1] - deles.p[1];
+    if (Math.abs(dx) >= alcanceSegunda || Math.abs(dy) >= alcanceSegunda) return;
+    const d = Math.hypot(dx, dy);
+    if (d < alcanceSegunda && vence(d, mIdx, u.qi, ordLado, mi, u.idx, segunda) && !tomada(u)) {
+      segunda = { d, m, t: minha.t + a, deles, q: u.q, lado: nomesDoLado[ordLado], mIdx, qi: u.qi, ordLado, mi, idx: u.idx };
+    }
+  };
+  const buscarSegunda = (minha, mIdx, ordLado, mi, lista, grade) => {
+    const m = leva(minha.p), [mx, my] = m;
+    const mPerto = Math.hypot(minha.p[0] - melhor.minha.p[0], minha.p[1] - melhor.minha.p[1]) < 1;
+    if (!grade || !Number.isFinite(alcanceSegunda)) {
+      for (let n = 0; n < lista.length; n++) tentarSegunda(minha, m, mPerto, mIdx, ordLado, mi, lista[n]);
+      return;
+    }
+    if (!Number.isFinite(mx) || !Number.isFinite(my)) return;
+    const r = alcanceSegunda * (1 + 1e-9) + 1e-9;
+    const x0 = Math.floor((mx - r) / celPontas), x1 = Math.floor((mx + r) / celPontas);
+    const y0 = Math.floor((my - r) / celPontas), y1 = Math.floor((my + r) / celPontas);
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cy = y0; cy <= y1; cy++) {
+        const cel = grade.get(chaveCelula(cx, cy));
+        if (cel) for (let n = 0; n < cel.length; n++) tentarSegunda(minha, m, mPerto, mIdx, ordLado, mi, cel[n]);
       }
     }
+  };
+  for (let g = 0; g < grupo.length; g++) {
+    const { mIdx, entradas, saidas } = grupo[g];
+    for (let mi = 0; mi < entradas.length; mi++) buscarSegunda(entradas[mi], mIdx, 0, mi, saidasLivres, gradeSaidas);
+    for (let mi = 0; mi < saidas.length; mi++) buscarSegunda(saidas[mi], mIdx, 1, mi, entradasLivres, gradeEntradas);
   }
   if (segunda) {
     const { m, deles, q } = segunda, dx = m[0] - deles.p[0], dy = m[1] - deles.p[1];
