@@ -1374,8 +1374,9 @@ function colar(deslocar = null) {
     const def = BLOCOS[b.tipo];
     if (def.unico && rascunho.blocos.some((x) => BLOCOS[x.tipo] && BLOCOS[x.tipo].unico === def.unico)) continue;
     // (26/12: o Azul e o Botão trazem o par: sozinhos contam 2 — passava de 200)
-    const comPar = (ehAzul(b) && !canais.has(b.params.canal) && !copiados.some((x) => ehRosa(x) && x.params.canal === b.params.canal))
-      || (ehBotao(b) && !copiados.some((x) => ehPorta(x) && x.params.numero === b.params.numero));
+    // (reserva a vaga mesmo se o par foi copiado: a colagem pode parar antes dele)
+    const comPar = (ehAzul(b) && !canais.has(b.params.canal)) || (ehBotao(b) && !numerosDeBotao.has(b.params.numero));
+    if ((ehRosa(b) && canais.has(b.params.canal)) || (ehPorta(b) && numerosDeBotao.has(b.params.numero))) paresQueVem--;
     if (rascunho.blocos.length + paresQueVem + (comPar ? 2 : 1) > MAXIMO_DE_BLOCOS) { cheio = true; break; }
     if (comPar) paresQueVem++;
     const n = { ...JSON.parse(JSON.stringify(b)), id: novoId(), x: b.x + dx, y: b.y + dy };
