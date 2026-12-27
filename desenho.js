@@ -3112,25 +3112,35 @@ function areaDoPiso(q) {
   for (let i = 0, j = q.length - 1; i < q.length; j = i++) a += (q[j][0] - q[i][0]) * (q[j][1] + q[i][1]);
   return a;
 }
-// o desenho da miniatura com a escala z já posta em g
-function desenharMiniatura(g, p, paleta, z) {
-  g.fillStyle = css(paleta.chao); g.strokeStyle = css(paleta.chao); g.lineWidth = 24; g.lineJoin = "round";
-  g.beginPath();
+const caminhosDasMiniaturas = new WeakMap();
+function caminhosDaMiniatura(p) {
+  const pisos = p.pisos;
+  let c = caminhosDasMiniaturas.get(pisos);
+  if (c && c.paredes === p.paredes) return c;
+  const chao = new Path2D();
   // (09/12: todos os pisos no MESMO sentido, como no desenho grande — pistas
   // POR DENTRO de outras: dois pisos de sentidos opostos se anulavam no
   // preenchimento e a thumbnail ficava com buracos/faixas sem chão)
-  for (const piso of p.pisos) {
+  for (const piso of pisos) {
     const q = areaDoPiso(piso) < 0 ? [...piso].reverse() : piso;
-    g.moveTo(...q[0]); for (let i = 1; i < q.length; i++) g.lineTo(...q[i]); g.closePath();
+    chao.moveTo(...q[0]); for (let i = 1; i < q.length; i++) chao.lineTo(...q[i]); chao.closePath();
   }
-  g.fill(); g.stroke();
+  const tracos = new Path2D();
+  for (const [x1, y1, x2, y2] of p.paredes) { tracos.moveTo(x1, y1); tracos.lineTo(x2, y2); }
+  c = { paredes: p.paredes, chao, tracos };
+  caminhosDasMiniaturas.set(pisos, c);
+  return c;
+}
+// o desenho da miniatura com a escala z já posta em g
+function desenharMiniatura(g, p, paleta, z) {
+  const { chao, tracos } = caminhosDaMiniatura(p);
+  g.fillStyle = css(paleta.chao); g.strokeStyle = css(paleta.chao); g.lineWidth = 24; g.lineJoin = "round";
+  g.fill(chao); g.stroke(chao);
   g.fillStyle = "rgba(245, 158, 11, 0.6)";
   for (const t of p.turbos || []) { g.beginPath(); t.poligono.forEach((q, i) => (i ? g.lineTo(...q) : g.moveTo(...q))); g.closePath(); g.fill(); }
   desenharFreiosSimples(g, p);
   g.strokeStyle = css(paleta.paredeTopo); g.lineWidth = Math.max(10, 2 / z); g.lineCap = "round";
-  g.beginPath();
-  for (const [x1, y1, x2, y2] of p.paredes) { g.moveTo(x1, y1); g.lineTo(x2, y2); }
-  g.stroke();
+  g.stroke(tracos);
   g.fillStyle = css(paleta.posteTopo);
   g.beginPath();
   for (const [x, y, r] of p.postes || []) { g.moveTo(x + r, y); g.arc(x, y, Math.max(r, 1.2 / z), 0, Math.PI * 2); }
