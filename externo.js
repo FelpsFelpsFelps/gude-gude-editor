@@ -332,14 +332,45 @@ async function recomecar(manterCamera = false) {
   catch (e) { mostrarErroDoTeste(e, "montar a pista"); }
   teste.enquadrar = false;
 }
+// Preenche a grade fina só na folga que o navegador oferece, depois do primeiro
+// quadro. A corrida não espera a grade: num PC sem folga ela não enche, e cada
+// célula é confirmada quando uma bolinha chega.
+let pararDePreencher = null;   // (o pedido de folga segura a simulação: sair ou trocar cancela)
+function preencherNaFolga(sim) {
+  let quadro = 0, espera = 0, folga = 0;
+  const adiantar = (prazo) => {
+    folga = espera = 0;
+    if (teste.sim !== sim || !sim.completarCelulas) return;
+    if (prazo.timeRemaining() > 2) sim.completarCelulas(() => prazo.timeRemaining() < 1);
+    if (sim.completarCelulas) pedir();
+    else pararDePreencher = null;
+  };
+  // (Safari: sem requestIdleCallback, ~2 ms por quadro)
+  const semFolga = () => { const ate = performance.now() + 3; adiantar({ timeRemaining: () => ate - performance.now() }); };
+  const pedir = () => {
+    quadro = 0;
+    if (teste.sim !== sim || !sim.completarCelulas) return;
+    if (window.requestIdleCallback) folga = requestIdleCallback(adiantar);
+    else quadro = requestAnimationFrame(() => { quadro = 0; espera = setTimeout(semFolga, 0); });
+  };
+  quadro = requestAnimationFrame(pedir);
+  pararDePreencher = () => {
+    if (quadro) cancelAnimationFrame(quadro);
+    if (espera) clearTimeout(espera);
+    if (folga) cancelIdleCallback(folga);
+    quadro = espera = folga = 0;
+    pararDePreencher = null;
+  };
+}
 function montarSimulacaoDoTeste(manterCamera) {
+  pararDePreencher?.();
   if (teste.sim) { liberar(teste.sim); teste.sim = null; }
   const campo = $("teste-quantas"), lugar = noCheckpoint() ? "checkpoint" : "inicio";
   const quantas = lerQuantas(campo, lugar);
   const semente = 100000000 + Math.floor(Math.random() * 4194967295);
   const lugares = noCheckpoint() ? lugaresNoCheckpoint(teste.pista, teste.checkpoints[teste.comeco], quantas) : null;
   mostrarQuantas(campo, lugar, lugares ? lugares.length : quantas);
-  const sim = criarSimulacao(RAPIER, teste.pista, { quantas, semente, lugares });
+  const sim = criarSimulacao(RAPIER, teste.pista, { quantas, semente, lugares, adiarCelulas: true });
   if (lugares && lugares.length && !manterCamera) {   // (a câmera nas bolinhas do checkpoint)
     const xs = lugares.map((q) => q[0]), ys = lugares.map((q) => q[1]), topo = $("teste-barra").getBoundingClientRect().bottom + 10;
     teste.cam.zoom = Math.min(innerWidth / (Math.max(...xs) - Math.min(...xs) + 1200), (innerHeight - topo) / (Math.max(...ys) - Math.min(...ys) + 1200));
@@ -348,12 +379,14 @@ function montarSimulacaoDoTeste(manterCamera) {
   sim.bolinhas.forEach((b, i) => { b.skin = 1 + (i % 5); });   // (só as cores: sem imagens)
   teste.acabou = false; mostrarFimDoTeste("");
   teste.sim = sim; teste.largou = false; teste.acumulado = 0; teste.ultimo = performance.now();
+  if (sim.completarCelulas) preencherNaFolga(sim);
   $("teste-largar").disabled = false;
 }
 function sairDoTeste() {
   teste.rodando = false;
   teste.vez++;
   cancelAnimationFrame(teste.quadro);
+  pararDePreencher?.();
   if (teste.sim) { liberar(teste.sim); teste.sim = null; }
   situacaoDoTeste("");
   $("teste-externo").hidden = true;
