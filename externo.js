@@ -22,7 +22,7 @@ import "./marca.js";   // (TEM de ser o primeiro: liga o modo externo do editor)
 import { abrirEditor, caminhosDaPista, desenharCanhaoSimples, desenharChaoDaPista, desenharParedesDaPista, fazerCamadas, temMudancaSemCodigo } from "./editor.js";
 import { ErroDeCodigo, TAMANHO_DO_AUTOR, TAMANHO_DO_NOME, codificar, lerPista, limparTexto } from "./codigo.js";
 import { VERSAO_DO_JOGO } from "./versao.js";
-import { distanciaNoCaminho, montarPista, podeTestar } from "./blocos.js";
+import { chaveDaMontagem, comNomeETema, distanciaNoCaminho, montarPista, podeTestar } from "./blocos.js";
 import { PASSO, RAIO, alturaDoQuique, alturaNoAr, criarSimulacao, largar, liberar, lugaresNoCheckpoint, medidorDeVelocidade, mostrarVelocidade, ninguemSaiDoLugar, passo, TEMPO_DO_TESTE } from "./fisica.js";
 import { VISUAL_PADRAO, criarDesenho, desenharBandeira, desenharBotoesEPortasSimples, desenharFaixasDaChegada, desenharFreiosSimples, desenharFunilSimples, desenharPortaisSimples, desenharQuadro, desenharSoltosSimples, esquecerDesenhosProntos, paletaDoTema } from "./desenho.js";
 import { CORES } from "./bolinhas.js";
@@ -85,8 +85,8 @@ function mostrarInicio(caixa, { nova, abrir }) {
   abrirB.addEventListener("click", () => {
     erro.textContent = "";
     try {
-      const { pista } = lerPista(campo.value, { paraEditar: true });   // (03/12: maior que o campo abre; ajeitar para gerar o código)
-      abrir(pista);
+      const { pista, analise } = lerPista(campo.value, { paraEditar: true });   // (03/12: maior que o campo abre; ajeitar para gerar o código)
+      abrir(pista, { chave: chaveDaMontagem(pista), analise });
     } catch (e) {
       erro.textContent = e instanceof ErroDeCodigo ? e.message : "Esse código não abriu.";
     }
@@ -253,13 +253,15 @@ function mostrarQuantas(campo, lugar, valor) {
   campo.title = valor < quantasPorLugar[lugar] ? `Só cabem ${valor} entre este checkpoint e o Começo` : "";
 }
 const noCheckpoint = () => teste.comeco >= 0 && !!(teste.checkpoints || [])[teste.comeco];   // (comeco: -1 = Início; 0, 1, 2 = o checkpoint)
-function aoTestar(def, aoVoltar) {
+function aoTestar(def, aoVoltar, montada) {
   if (typeof globalThis.WebAssembly?.instantiate !== "function") return "este navegador não roda a física (sem WebAssembly). Abra o editor no Chrome ou no Safari.";
-  const analise = montarPista(def, { quantas: 1000 });
+  const chave = chaveDaMontagem(def);
+  const reutilizavel = chave !== null && montada?.chave === chave && !montada.analise.erros.some(e => e.campo);
+  const analise = reutilizavel ? comNomeETema(montada.analise, def) : montarPista(def, { quantas: 1000 });
   if (!podeTestar(analise)) return (analise.erros.find((e) => !e.semFinal) || analise.erros[0] || { texto: "A pista tem um problema." }).texto;
   teste.def = def; teste.pista = analise.pista; teste.voltar = aoVoltar; teste.desenho = null;
   teste.checkpoints = (Array.isArray(def.checkpoints) ? def.checkpoints : []).filter((q) => Array.isArray(q)).slice(0, 3)
-    .sort((a, b) => distanciaNoCaminho(analise.pista, a) - distanciaNoCaminho(analise.pista, b));   // (na ordem da pista)
+    .sort((a, b) => distanciaNoCaminho(teste.pista, a) - distanciaNoCaminho(teste.pista, b));   // (na ordem da pista)
   teste.comeco = teste.checkpoints.length ? 0 : -1;
   if (def.completo && lerQuantas($("teste-quantas"), "inicio") < BOLINHAS_DO_TESTE_COMPLETO) { quantasPorLugar.inicio = BOLINHAS_DO_TESTE_COMPLETO; mostrarQuantas($("teste-quantas"), "inicio", BOLINHAS_DO_TESTE_COMPLETO); }
   teste.erro = false;
@@ -661,7 +663,7 @@ function desenharSimples(sim, fracao, dpr, agora) {
   // e as paredes vêm PRONTOS, como no editor (fazerCamadas/caminhosDaPista em
   // editor.js) — antes o chão era montado 2 vezes por quadro (pintar e recortar
   // o turbo) e as paredes pintadas de novo a cada quadro
-  const caminhos = caminhosDaPista(p), camadas = camadasDoTeste(p, paleta, p.tema, cam.zoom, dpr, agora);
+  const caminhos = caminhosDaPista(p), camadas = camadasDoTeste(p, paleta, p.tema, cam.zoom, dpr, agora, teste.def);
   if (camadas) { ctx.drawImage(camadas.chao, camadas.x, camadas.y, camadas.w, camadas.h); ctx.lineJoin = "round"; ctx.lineCap = "round"; }
   else desenharChaoDaPista(ctx, caminhos, paleta);
   const segundos = agora / 1000;
