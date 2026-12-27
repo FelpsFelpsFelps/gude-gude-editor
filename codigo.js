@@ -283,12 +283,14 @@ export function codificar(pista, autor, opcoes = {}) {
   if (blocos.some((b) => !(Math.abs(b.x) <= COORDENADA_MAXIMA && Math.abs(b.y) <= COORDENADA_MAXIMA))) erro("A pista passou do tamanho máximo do campo.");
   const con = blocos.map((b) => conexoesDoBloco(b));
   // o CAMPO (02/12, pedido do usuário): a pista inteira cabe em TAMANHO_DO_CAMPO × TAMANHO_DO_CAMPO
-  const montada = montarPista({ ...pista, blocos }, { quantas: 300, lados: false, campo: TAMANHO_DO_CAMPO });
+  const montada = montarPista({ ...pista, blocos }, { quantas: 300, lados: false, campo: TAMANHO_DO_CAMPO, ate: "campo" });
   const doCampo = montada.erros.find((x) => x.campo);
   if (doCampo) erro(doCampo.texto);
   // (com PORTAL só o formato 6 e com corredor de 1 bolinha só o 7, os dois do jeito curto)
   const formato = formatoCurto(blocos);
-  const cascas = cascasDosBlocos(blocos);
+  // Uma corrente única já fixa todos os pares. A lista vazia dispensa
+  // os testes geométricos sem desativar a conferência em guardaAOrdem.
+  const cascas = correntesDaOrdem(blocos).length === blocos.length - 1 ? [] : cascasDosBlocos(blocos);
   if (opcoes.so === "formato9") { let m = null; for (const modo of modosDaOrdem(blocos)) { const c = tentar9(blocos, con, nome, quem, pista.tema, modo, cascas); if (c && (!m || c.length < m.length)) m = c; } if (!m) erro("O formato 9 não voltou igual."); return m; }
   if (opcoes.so === "aritmetico") { const c = tentar8(blocos, con, nome, quem, pista.tema); if (!c) erro("O formato 8 não voltou igual."); return c; }
   const antigo = opcoes.so === "curto" || formato > 5 ? null : escreverAntigo(blocos, con, nome, quem, pista.tema);
@@ -318,7 +320,11 @@ function primeiroEncaixe(minhas, delas, i, o, modo) {
   return null;
 }
 
+// Cada codificação cria sua própria lista normalizada. Os formatos 5, 8 e
+// 9 (modo zero) só leem a mesma ordem curta dessa lista.
+const ordensCurtas = new WeakMap();
 function ordemDosBlocos(blocos, con, curto) {
+  if (curto && ordensCurtas.has(blocos)) return ordensCurtas.get(blocos);
   const lista = [], posto = new Set(), encaixes = [];
   let ultimo = [0, 0];
   while (lista.length < blocos.length) {
@@ -343,6 +349,7 @@ function ordemDosBlocos(blocos, con, curto) {
         primeiroEncaixe(atual.saidas, vizinho.entradas, k, o, "saida");
     }
   }
+  if (curto) ordensCurtas.set(blocos, lista);
   return lista;
 }
 // Formatos 1–4 (o jeito de sempre)
@@ -932,7 +939,7 @@ const MARGEM_DA_ORDEM = 80;
 // a casca convexa de cada bloco no mundo (chão, paredes, postes, peças), ou null
 function cascasDosBlocos(blocos) {
   let pista;
-  try { pista = montarPista({ blocos: blocos.map((b, k) => ({ ...b, id: k + 1 })) }, { lados: false, encontros: false }).pista; } catch (e) { return null; }
+  try { pista = montarPista({ blocos: blocos.map((b, k) => ({ ...b, id: k + 1 })) }, { lados: false, encontros: false, ate: "cascas" }).pista; } catch (e) { return null; }
   if (!pista || !pista.zonas) return null;
   const pts = blocos.map(() => []), por = (id) => pts[id - 1];
   const circ = (q, [x, y], r) => { if (q) q.push([x - r, y - r], [x + r, y - r], [x + r, y + r], [x - r, y + r]); };
