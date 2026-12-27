@@ -400,6 +400,19 @@ export function lugaresNoCheckpoint(pista, ponto, quantas = 500) {
   const redondos = [...(pista.postes || []).map(([x, y, r]) => [x, y, r]), ...(pista.bumpers || []).map((b) => [...b.centro, b.raio]),
     ...(pista.caixas || []).map((b) => [...b.centro, b.lado * 0.71]), ...(pista.rotores || []).map((r) => [...r.centro, r.braco]),
     ...(pista.funis || []).map((f) => [...f.centro, f.buraco])];
+  // (a onda passa por milhares de pontos: só olha os obstáculos da célula,
+  // com a folga da bolinha e 1 px de sobra. A distância é a de sempre)
+  const obstaculos = pista.obstaculos || [];
+  const gradeDosObstaculos = montarGrade(obstaculos.map((poligono) => ({ poligono })), RAIO + 3);
+  const gradeDosRedondos = montarGrade(redondos.map(([x, y, r]) => ({ poligono: [[x - r, y - r], [x + r, y + r]] })), RAIO + 3);
+  const pertoDeRedondo = (x, y) => em(gradeDosRedondos, x, y).some((i) => {
+    const [a, b, r] = redondos[i];
+    return Math.hypot(a - x, b - y) < r + RAIO + 2;
+  });
+  const pertoDeObstaculo = (x, y) => em(gradeDosObstaculos, x, y).some((i) => {
+    const q = obstaculos[i];
+    return dentroDoPoligono(x, y, q) || q.some(([ax, ay], k) => distanciaAoSegmento(x, y, ax, ay, ...q[(k + 1) % q.length]) < RAIO + 2);
+  });
   // (depois da linha de chegada ninguém nasce: não contaria como chegada)
   const idDoPiso = (x, y) => { const i = pisos.findIndex((q) => dentroDoPoligono(x, y, q)); return i < 0 ? null : pista.blocoDoPiso[i]; };
   const final = (pista.blocos || []).find((b) => b.tipo === "final" || b.tipo === "arco"), ch = pista.chegada;
@@ -410,19 +423,19 @@ export function lugaresNoCheckpoint(pista, ponto, quantas = 500) {
     return f > -RAIO - 2 && f < 400 && Math.abs(-(x - cx) * s + (y - cy) * c) < final.inicio.W;
   };
   const zonaEm = (x, y) => { const d = direcao(x, y); return d ? d.zona.tipo : null; };
-  const livre = (x, y) => noChao(x, y) && zonaEm(x, y) !== "roleta" && !passouDaLinha(x, y) && longeDasParedes(x, y, folga) && !redondos.some(([a, b, r]) => Math.hypot(a - x, b - y) < r + RAIO + 2)
-    && !(pista.obstaculos || []).some((q) => dentroDoPoligono(x, y, q) || q.some(([ax, ay], i) => distanciaAoSegmento(x, y, ax, ay, ...q[(i + 1) % q.length]) < RAIO + 2))
+  const livre = (x, y) => noChao(x, y) && zonaEm(x, y) !== "roleta" && !passouDaLinha(x, y) && longeDasParedes(x, y, folga)
+    && !pertoDeRedondo(x, y) && !pertoDeObstaculo(x, y)
     && !(pista.portas || []).some((q) => distanciaAoSegmento(x, y, ...q.a, ...q.b) < q.espessura / 2 + RAIO + 2);
-  const lugares = [], ocupados = new Map();
+  const lugares = [], ocupados = new Map(), lado = Math.ceil(RAIO * 2.2);   // (basta olhar a casa e as 8 vizinhas)
   const perto = (x, y) => {
-    const i = Math.floor(x / Q), j = Math.floor(y / Q);
+    const i = Math.floor(x / lado), j = Math.floor(y / lado);
     for (let a = i - 1; a <= i + 1; a++) for (let b = j - 1; b <= j + 1; b++)
       for (const [px, py] of ocupados.get(a * 65536 + b) || []) if (Math.hypot(px - x, py - y) < RAIO * 2.2) return true;
     return false;
   };
   const porUma = (x, y) => {
     if (lugares.length >= quantas || !livre(x, y) || perto(x, y)) return;
-    const k = Math.floor(x / Q) * 65536 + Math.floor(y / Q);
+    const k = Math.floor(x / lado) * 65536 + Math.floor(y / lado);
     if (!ocupados.has(k)) ocupados.set(k, []);
     ocupados.get(k).push([x, y]); lugares.push([x, y]);
   };
