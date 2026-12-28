@@ -2210,8 +2210,8 @@ function devolverArraste() {
     if (arraste.ajuste) { const r = blocoPorId(arraste.ajuste.bloco); if (r) r.params.comprimento = arraste.ajuste.antes; }
     montagemPendente = false; reanalisar();
   } else if (arraste && arraste.tipo === "alca") {
-    for (const [id, f] of arraste.fotos) { const b = blocoPorId(id), v = JSON.parse(f); if (b) { b.x = v.x; b.y = v.y; b.params = v.params; } }
-    if (arraste.encaixes) manterEncaixes(arraste.ids, arraste.encaixes);   // (26/12: as encaixadas depois voltam junto)
+    // (26/12: as encaixadas depois voltam junto; pela foto, porque reencaixar mudaria a largura do corredor delas)
+    for (const [id, f] of [...arraste.fotos, ...arraste.depois]) { const b = blocoPorId(id), v = JSON.parse(f); if (b) { b.x = v.x; b.y = v.y; b.params = v.params; } }
     montagemPendente = false; reanalisar();
   }
 }
@@ -2273,6 +2273,7 @@ tela.addEventListener("pointerdown", (e) => {
   const alca = podeMexer() ? alcaEm(sx, sy) : null;
   if (alca) {
     arraste = { tipo: "alca", alca, encaixes: mapaDeEncaixes(), ids: [...marcados], fotos: new Map([...marcados].map((id) => [id, JSON.stringify(blocoPorId(id))])),
+                depois: new Map(seguintes([...marcados]).map((id) => [id, JSON.stringify(blocoPorId(id))])),
                 inicio: [wx, wy], valor: alca.param ? parametrosDoBloco(blocoPorId(alca.bloco).tipo, blocoPorId(alca.bloco).params)[alca.param] : 0 };
     return;
   }
